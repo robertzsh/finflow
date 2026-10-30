@@ -22,6 +22,7 @@ export const DEFAULT_CATEGORIES: Category[] = [
   { id: 'carrefour', name: 'Carrefour', kind: 'expense', icon: 'Store', color: '#3b82f6', emoji: '🏪', parent: 'groceries' },
   { id: 'megaimage', name: 'Mega Image', kind: 'expense', icon: 'Store', color: '#22c55e', emoji: '🏪', parent: 'groceries' },
   { id: 'auchan', name: 'Auchan', kind: 'expense', icon: 'Store', color: '#e2001a', emoji: '🏪', parent: 'groceries' },
+  { id: 'selgros', name: 'Selgros', kind: 'expense', icon: 'Store', color: '#14b8a6', emoji: '🏪', parent: 'groceries' },
   { id: 'restaurants', name: 'Restaurants', kind: 'expense', icon: 'Utensils', color: '#f43f5e', emoji: '🍽️' },
   { id: 'coffee', name: 'Coffee', kind: 'expense', icon: 'Coffee', color: '#e11d48', emoji: '☕' },
   // Food delivery apps roll up under Food delivery, each tracked separately
