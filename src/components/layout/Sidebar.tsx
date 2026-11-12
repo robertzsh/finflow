@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { NavLink, useLocation } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
-  LayoutDashboard, ArrowLeftRight, Target, Wallet, LineChart, CalendarDays, FileBarChart, Settings, Sparkles, MoreHorizontal, PiggyBank,
+  LayoutDashboard, ArrowLeftRight, Target, Wallet, LineChart, CalendarDays, CalendarClock, FileBarChart, Settings, Sparkles, MoreHorizontal, PiggyBank,
 } from 'lucide-react';
 import { cx } from '@/lib/format';
 
@@ -14,6 +14,7 @@ const NAV = [
   { to: '/savings', label: 'Economii', icon: PiggyBank },
   { to: '/investments', label: 'Investments', icon: LineChart },
   { to: '/calendar', label: 'Calendar', icon: CalendarDays },
+  { to: '/schedule', label: 'Schedule', icon: CalendarClock },
   { to: '/reports', label: 'Reports', icon: FileBarChart },
   { to: '/settings', label: 'Settings', icon: Settings },
 ];
@@ -56,7 +57,7 @@ export function Sidebar() {
 }
 
 const MOBILE_MAIN = NAV.slice(0, 4);          // Dashboard, Transactions, Goals, Budgets
-const MOBILE_MORE = NAV.slice(4);             // Economii, Investments, Calendar, Reports, Settings
+const MOBILE_MORE = NAV.slice(4);             // Economii, Investments, Calendar, Schedule, Reports, Settings
 
 export function MobileNav() {
   const [moreOpen, setMoreOpen] = useState(false);

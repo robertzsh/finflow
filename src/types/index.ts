@@ -114,6 +114,30 @@ export interface SavingsPot {
   createdBy?: string;        // member id — decides which device posts a joint pot's auto-save
 }
 
+export type PlannedRepeatUnit = 'week' | 'month' | 'year';
+export interface PlannedRepeat { every: number; unit: PlannedRepeatUnit }
+
+/** Something with a date the household wants to see coming: an appointment, a loan
+ *  installment, a car deadline. It may repeat and may carry an expected cost. */
+export interface PlannedEvent {
+  id: string;
+  title: string;
+  date: string;              // first occurrence, yyyy-mm-dd
+  time?: string;             // HH:mm, for appointments
+  categoryId?: string;       // icon/colour, and the category of the logged transaction
+  amount?: number;           // expected cost, in `currency`
+  currency?: CurrencyCode;   // defaults to the app base currency (RON)
+  payer?: string;            // member id, or 'all' for Split; undefined = the whole household
+  repeat?: PlannedRepeat;    // undefined = happens once
+  until?: string;            // last day an occurrence may fall on (e.g. the final loan installment)
+  autoLog?: boolean;         // post the expense by itself on the day (needs an amount)
+  remindDays?: number[];     // send a reminder this many days before each occurrence (0 = on the day)
+  done?: Record<string, string>; // occurrence date → id of the logged transaction, or 'skipped'
+  notes?: string;
+  createdAt: string;         // yyyy-mm-dd; logging never reaches back before this day
+  createdBy?: string;
+}
+
 export type CurrencyCode = 'RON' | 'GBP' | 'USD' | 'EUR';
 
 // How many base-currency units (lei) one unit of the given currency is worth.
@@ -144,5 +168,6 @@ export interface AppData {
   goals: Goal[];
   investments: Investment[];
   savingsPots: SavingsPot[];
+  plannedEvents?: PlannedEvent[];
   settings: Settings;
 }

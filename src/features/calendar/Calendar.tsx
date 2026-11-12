@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import { ChevronLeft, ChevronRight, ArrowLeft } from 'lucide-react';
 import {
@@ -14,6 +15,7 @@ import { CategoryIcon } from '@/components/ui/CategoryIcon';
 import { TransactionModal } from '@/components/TransactionModal';
 import { Plus } from 'lucide-react';
 import { upcomingOccurrences } from '@/lib/recurring';
+import { plannedOccurrences } from '@/lib/planned';
 import { liveAmount } from '@/lib/finance';
 import { formatMoney } from '@/lib/format';
 import type { Transaction } from '@/types';
@@ -28,12 +30,13 @@ interface DayItem {
   categoryId: string;
   createdBy?: string;
   projected?: boolean;         // future recurring, not yet a real transaction
+  planned?: boolean;           // an occurrence of a planned event (may have no cost)
   recurring?: boolean;
   frequency?: string;
 }
 
 export default function Calendar() {
-  const { transactions, categories, settings, cloud, authed, members } = useStore();
+  const { transactions, categories, settings, cloud, authed, members, plannedEvents } = useStore();
   const TODAY = useToday();
   const cur = settings.currency;
   const [month, setMonth] = useState(startOfMonth(TODAY));
@@ -66,8 +69,16 @@ export default function Calendar() {
         add({ key: u.date, merchant: u.base.merchant, amount: liveAmount(u.base, settings.fxRates), type: u.base.type, categoryId: u.base.categoryId, projected: true, recurring: true, frequency: u.base.frequency });
       }
     }
+    // Planned events on the visible grid; a logged occurrence is already there as its transaction.
+    if (days.length) {
+      const from = format(days[0], 'yyyy-MM-dd'), to = format(days[days.length - 1], 'yyyy-MM-dd');
+      for (const o of plannedOccurrences(plannedEvents, from, to, format(TODAY, 'yyyy-MM-dd'), settings.fxRates)) {
+        if (o.status === 'logged') continue;
+        add({ key: o.date, merchant: o.event.title, amount: o.amount, type: 'expense', categoryId: o.event.categoryId ?? '', createdBy: o.event.payer, projected: true, planned: true });
+      }
+    }
     return map;
-  }, [transactions, upcoming, settings.fxRates]);
+  }, [transactions, upcoming, settings.fxRates, plannedEvents, days, TODAY]);
 
   const selectedItems = selected ? (itemsByDate.get(selected) ?? []) : [];
   const dayIncome = selectedItems.filter((i) => i.type === 'income').reduce((a, i) => a + i.amount, 0);
@@ -185,16 +196,18 @@ export default function Calendar() {
                           <div className="flex-1 min-w-0">
                             <div className="text-sm font-medium truncate flex items-center gap-1.5">
                               {e.merchant || c?.name}
-                              {e.projected && <span className="text-[9px] text-invest border border-invest/30 rounded px-1">projected</span>}
+                              {e.projected && <span className="text-[9px] text-invest border border-invest/30 rounded px-1">{e.planned ? 'planned' : 'projected'}</span>}
                               {e.recurring && !e.projected && <span className="text-[9px] text-goal">↻</span>}
                             </div>
                             <div className="text-xs text-white/40">
                               {c?.name}{showPayer && payerLabel(e.createdBy) ? ` · ${payerLabel(e.createdBy)}` : ''}
                             </div>
                           </div>
-                          <div className={`text-sm font-semibold ${e.type === 'income' ? 'text-income' : ''}`}>
-                            {e.type === 'income' ? '+' : '−'}{formatMoney(e.amount, cur)}
-                          </div>
+                          {(!e.planned || e.amount > 0) && (
+                            <div className={`text-sm font-semibold ${e.type === 'income' ? 'text-income' : ''}`}>
+                              {e.type === 'income' ? '+' : '−'}{formatMoney(e.amount, cur)}
+                            </div>
+                          )}
                         </div>
                       );
                     })}
@@ -204,7 +217,10 @@ export default function Calendar() {
             </>
           ) : (
             <>
-              <h3 className="font-semibold mb-4">Upcoming (next 90 days)</h3>
+              <div className="flex items-baseline justify-between gap-3 mb-4">
+                <h3 className="font-semibold">Upcoming (next 90 days)</h3>
+                <Link to="/schedule" className="text-xs text-brand hover:underline whitespace-nowrap">Full schedule →</Link>
+              </div>
               <div className="space-y-2 max-h-[520px] overflow-y-auto no-scrollbar">
                 {upcoming.length === 0 && <p className="text-sm text-white/40">No recurring transactions scheduled. Add a bill or subscription and tick "Recurring" to see it here.</p>}
                 {upcoming.map((u, i) => {

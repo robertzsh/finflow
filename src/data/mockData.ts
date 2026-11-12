@@ -1,5 +1,5 @@
 import type {
-  Transaction, Budget, Goal, Investment, Settings, PaymentMethod, InvestmentPoint, SavingsPot, SavingsMovement,
+  Transaction, Budget, Goal, Investment, Settings, PaymentMethod, InvestmentPoint, SavingsPot, SavingsMovement, PlannedEvent,
 } from '@/types';
 import { DEFAULT_CATEGORIES } from './categories';
 import { localDateKey } from '@/lib/format';
@@ -173,6 +173,20 @@ export function defaultSavingsPots(): SavingsPot[] {
       movements: deposits([1500, 1500, 2000, 1500, -800, 1500], 5), autoSave: { mode: 'fixed', value: 1500, day: 5, enabled: false } },
     { id: uid('sp'), name: 'Revolut Vault', icon: 'Gem', color: '#14b8a6', currency: 'EUR', startBalance: 400, createdAt: monthDate(4, 1),
       movements: deposits([100, 150, 100, 200], 15, 5) },
+  ];
+}
+
+/** A few planned events so the Schedule page has something to show (dates relative to today). */
+export function defaultPlannedEvents(): PlannedEvent[] {
+  const today = new Date();
+  const inDays = (n: number, monthsBack = 0) => localDateKey(new Date(today.getFullYear(), today.getMonth() - monthsBack, today.getDate() + n));
+  const createdAt = localDateKey(today);
+  return [
+    { id: uid('pe'), title: 'Rată credit', date: inDays(12, 6), amount: 1850, repeat: { every: 1, unit: 'month' }, until: inDays(12, -30),
+      autoLog: true, remindDays: [3], categoryId: 'mortgage', done: {}, createdAt },
+    { id: uid('pe'), title: 'Dentist', date: inDays(9), time: '14:30', amount: 350, categoryId: 'healthcare', remindDays: [0, 1], done: {}, createdAt },
+    { id: uid('pe'), title: 'Manichiură', date: inDays(5), amount: 180, categoryId: 'manipedi', repeat: { every: 4, unit: 'week' }, remindDays: [1], done: {}, createdAt },
+    { id: uid('pe'), title: 'ITP mașină', date: inDays(40), amount: 150, repeat: { every: 1, unit: 'year' }, remindDays: [7, 30], done: {}, createdAt },
   ];
 }
 

@@ -1,7 +1,7 @@
 import { useRef, useState, useEffect, useMemo } from 'react';
 import { Moon, Sun, Shield, Download, Upload, Database, Trash2, Plus, Fingerprint, Lock, Users, LogOut, Copy, Check, UserPlus, RefreshCw, Bell, Heart } from 'lucide-react';
 import { useStore } from '@/store/useStore';
-import { pushSupported, isIos, isStandalone, localTz, enablePush, disablePush, setReminderTimes, reminderState } from '@/lib/push';
+import { pushSupported, isIos, isStandalone, localTz, enablePush, disablePush, setReminderTimes, reminderState, setEventReminders } from '@/lib/push';
 import { Page } from '@/aura/components/PageTransition';
 import { PageHeader, SectionCardHeader } from '@/aura/components/layout/PageHeader';
 import { Card } from '@/aura/components/ui/Card';
@@ -266,8 +266,19 @@ function RemindersCard() {
   const [addHour, setAddHour] = useState(9);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
+  const [eventsOn, setEventsOn] = useState(true);
+  const [eventHour, setEventHour] = useState(9);
   const supported = pushSupported();
   const iosNeedsInstall = isIos() && !isStandalone();
+
+  // Reminders about planned events ride on the same push subscription.
+  async function changeEvents(patch: { eventsEnabled?: boolean; eventHour?: number }) {
+    setErr('');
+    if (patch.eventsEnabled !== undefined) setEventsOn(patch.eventsEnabled);
+    if (patch.eventHour !== undefined) setEventHour(patch.eventHour);
+    const ok = await setEventReminders(patch).catch(() => false);
+    if (!ok) setErr('Couldn’t save that. Planned-event reminders need supabase/migration_planned_events.sql to be run first.');
+  }
 
   useEffect(() => {
     let alive = true;
@@ -275,7 +286,7 @@ function RemindersCard() {
       if (!supported) { setStatus('off'); return; }
       const st = await reminderState();
       if (!alive) return;
-      if (st) { setHours(st.hours); setStatus(st.on ? 'on' : 'off'); } else setStatus('off');
+      if (st) { setHours(st.hours); setEventsOn(st.eventsOn); setEventHour(st.eventHour); setStatus(st.on ? 'on' : 'off'); } else setStatus('off');
     })();
     return () => { alive = false; };
   }, [supported]);
@@ -342,6 +353,26 @@ function RemindersCard() {
               <Button variant="ghost" onClick={addTime} disabled={hours.includes(addHour)}><Plus size={15} /> Add time</Button>
             </div>
           </div>
+
+          {status === 'on' && (
+            <div className="rounded-card border border-line bg-surface-2 p-3 space-y-3">
+              <div className="flex items-center justify-between gap-3">
+                <div>
+                  <div className="text-sm font-medium">Planned-event reminders</div>
+                  <div className="text-xs text-ink-muted">Dentist, loan installment, ITP… ahead of time, as set on each event in Schedule. From the 25th, a summary of next month.</div>
+                </div>
+                <Switch checked={eventsOn} onChange={(v) => changeEvents({ eventsEnabled: v })} label="Toggle planned-event reminders" />
+              </div>
+              {eventsOn && (
+                <div className="flex items-center gap-3">
+                  <span className="text-xs text-ink-muted whitespace-nowrap">Send at</span>
+                  <Select aria-label="Planned-event reminder time" value={eventHour} onChange={(e) => changeEvents({ eventHour: Number(e.target.value) })} className="flex-1">
+                    {Array.from({ length: 24 }, (_, h) => <option key={h} value={h}>{String(h).padStart(2, '0')}:00</option>)}
+                  </Select>
+                </div>
+              )}
+            </div>
+          )}
 
           {iosNeedsInstall && <p className="text-2xs text-ink-muted">On iPhone, open FinFlow from its Home Screen icon — notifications don’t work in the Safari tab.</p>}
           {err && <p className="text-xs text-expense">{err}</p>}

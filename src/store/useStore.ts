@@ -1,8 +1,8 @@
 import { create } from 'zustand';
-import type { AppData, Transaction, Category, Budget, Goal, Investment, Settings, SavingsPot, SavingsMovement, CurrencyCode } from '@/types';
+import type { AppData, Transaction, Category, Budget, Goal, Investment, Settings, SavingsPot, SavingsMovement, CurrencyCode, PlannedEvent } from '@/types';
 import { DEFAULT_CATEGORIES } from '@/data/categories';
 import {
-  generateTransactions, defaultBudgets, defaultGoals, defaultInvestments, defaultSavingsPots, DEFAULT_SETTINGS,
+  generateTransactions, defaultBudgets, defaultGoals, defaultInvestments, defaultSavingsPots, defaultPlannedEvents, DEFAULT_SETTINGS,
 } from '@/data/mockData';
 import { loadData, saveData, clearData } from '@/lib/db';
 import { CLOUD_ENABLED } from '@/lib/config';
@@ -12,6 +12,7 @@ import { fetchCryptoPrices, fetchStockQuote } from '@/lib/prices';
 import { setMoneyPrivacy, localDateKey, localMonthKey } from '@/lib/format';
 import { dueOccurrences } from '@/lib/recurring';
 import { dueAutoSaves } from '@/lib/savings';
+import { dueToLog, occurrenceToTransaction, plannedTxId, SKIPPED, type PlannedEventInput } from '@/lib/planned';
 import { hasPendingWrite, type OutboxOp, type SyncState } from './sync';
 
 const SKIP_KEY = 'ff_skipped_recur';
@@ -20,7 +21,9 @@ const saveSkipped = (s: string[]) => { try { localStorage.setItem(SKIP_KEY, JSON
 
 const uid = (p: string) => `${p}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
 
-function seedData(): AppData {
+type SeededData = AppData & { plannedEvents: PlannedEvent[] };
+
+function seedData(): SeededData {
   return {
     transactions: generateTransactions(8),
     categories: DEFAULT_CATEGORIES,
@@ -28,15 +31,17 @@ function seedData(): AppData {
     goals: defaultGoals(),
     investments: defaultInvestments(),
     savingsPots: defaultSavingsPots(),
+    plannedEvents: defaultPlannedEvents(),
     settings: { ...DEFAULT_SETTINGS },
   };
 }
 
-function emptyData(): AppData {
-  return { transactions: [], categories: DEFAULT_CATEGORIES, budgets: [], goals: [], investments: [], savingsPots: [], settings: { ...DEFAULT_SETTINGS, openingBalance: 0, onboarded: true } };
+function emptyData(): SeededData {
+  return { transactions: [], categories: DEFAULT_CATEGORIES, budgets: [], goals: [], investments: [], savingsPots: [], plannedEvents: [], settings: { ...DEFAULT_SETTINGS, openingBalance: 0, onboarded: true } };
 }
 
 interface StoreState extends AppData {
+  plannedEvents: PlannedEvent[];
   ready: boolean;
   locked: boolean;
   privacy: boolean;
@@ -107,6 +112,14 @@ interface StoreState extends AppData {
   removeMovement: (potId: string, movementId: string) => void;
   runAutoSave: () => void;
 
+  addPlannedEvent: (e: PlannedEventInput) => void;
+  updatePlannedEvent: (id: string, patch: Partial<PlannedEvent>) => void;
+  deletePlannedEvent: (id: string) => void;
+  /** Log one occurrence as an expense. `amount` (in the event's currency) overrides the expected cost. */
+  logPlannedOccurrence: (eventId: string, date: string, amount?: number) => void;
+  skipPlannedOccurrence: (eventId: string, date: string) => void;
+  runPlannedPosting: () => void;                         // post due occurrences of "log automatically" events
+
   addInvestment: (i: Omit<Investment, 'id'>) => void;
   updateInvestment: (id: string, patch: Partial<Investment>) => void;
   deleteInvestment: (id: string) => void;
@@ -123,6 +136,12 @@ interface StoreState extends AppData {
   restore: (data: AppData) => void;
   resetAll: () => Promise<void>;
 }
+
+// Where each cloud table lives in the store (the names differ for multi-word tables).
+const STATE_KEY: Record<cloud.Table, keyof AppData> = {
+  transactions: 'transactions', budgets: 'budgets', goals: 'goals', investments: 'investments',
+  categories: 'categories', savings_pots: 'savingsPots', planned_events: 'plannedEvents',
+};
 
 let unsubRealtime: (() => void) | null = null;
 let flushing = false;
@@ -182,6 +201,34 @@ export const useStore = create<StoreState>((set, get) => {
     }
   };
   const findTx = (id: string) => get().transactions.find((t) => t.id === id);
+
+  // The expense for one occurrence of a planned event, converted at that day's rate.
+  const plannedTx = (ev: PlannedEvent, date: string, typed?: number): Transaction => {
+    const s = get();
+    const base = s.settings.currency;
+    return occurrenceToTransaction(ev, date, {
+      amount: typed, base, rate: rateForDate(date, ev.currency ?? base, s.settings.fxRates),
+      fallbackPayer: s.cloud && s.authed ? (s.userId ?? undefined) : undefined,
+      now: new Date().toISOString(),
+    });
+  };
+  // Add the logged transactions (unless a row with that id already exists, e.g. the
+  // other member's device posted it first) and mark each occurrence on its event.
+  const applyPlannedLogs = (logs: { eventId: string; date: string; mark: string; tx?: Transaction }[]) => {
+    if (!logs.length) return;
+    const have = new Set(get().transactions.map((t) => t.id));
+    const posted = logs.flatMap((l) => (l.tx && !have.has(l.tx.id) ? [l.tx] : []));
+    const touched = new Set(logs.map((l) => l.eventId));
+    set((st) => ({
+      transactions: posted.length ? [...posted, ...st.transactions].sort((a, b) => (a.date < b.date ? 1 : -1)) : st.transactions,
+      plannedEvents: st.plannedEvents.map((e) => (touched.has(e.id)
+        ? { ...e, done: { ...(e.done ?? {}), ...Object.fromEntries(logs.filter((l) => l.eventId === e.id).map((l) => [l.date, l.mark])) } }
+        : e)),
+    }));
+    get().persist();
+    pushMany('transactions', posted);
+    pushMany('planned_events', get().plannedEvents.filter((e) => touched.has(e.id)));
+  };
 
   // Apply the device theme on boot (localStorage wins over the loaded settings) and
   // keep the store's settings.theme in sync so the Settings toggle highlights correctly.
@@ -323,7 +370,7 @@ export const useStore = create<StoreState>((set, get) => {
         const saved = await loadData();
         if (saved) {
           const settings = { ...DEFAULT_SETTINGS, ...saved.settings, fxRates: { ...DEFAULT_SETTINGS.fxRates, ...saved.settings.fxRates } };
-          set({ ...saved, savingsPots: saved.savingsPots ?? [], settings, ready: true, authReady: true, locked: !!settings.pinEnabled });
+          set({ ...saved, savingsPots: saved.savingsPots ?? [], plannedEvents: saved.plannedEvents ?? [], settings, ready: true, authReady: true, locked: !!settings.pinEnabled });
         } else {
           const seeded = seedData();
           await saveData(seeded);
@@ -404,6 +451,7 @@ export const useStore = create<StoreState>((set, get) => {
         goals: data.goals,
         investments: data.investments,
         savingsPots: data.savingsPots,
+        plannedEvents: data.plannedEvents,
         settings,
         userId,
         householdId: profile.householdId,
@@ -425,8 +473,9 @@ export const useStore = create<StoreState>((set, get) => {
       unsubRealtime = cloud.subscribe(profile.householdId, ({ table, type, obj }) => {
         // Our own unsent write for this row is newer than the event — keep what's on screen.
         if (obj?.id && hasPendingWrite(get().outbox, table, obj.id)) return;
+        const key = STATE_KEY[table];
         set((st: any) => {
-          const list = (st[table] as any[]) ?? [];
+          const list = (st[key] as any[]) ?? [];
           let next: any[];
           if (type === 'DELETE') next = list.filter((x) => x.id !== obj.id);
           else {
@@ -434,7 +483,7 @@ export const useStore = create<StoreState>((set, get) => {
             next = i >= 0 ? list.map((x) => (x.id === obj.id ? obj : x)) : [obj, ...list];
           }
           if (table === 'transactions') next = (next as Transaction[]).slice().sort((a, b) => (a.date < b.date ? 1 : -1));
-          return { [table]: next };
+          return { [key]: next };
         });
       });
     },
@@ -511,9 +560,9 @@ export const useStore = create<StoreState>((set, get) => {
     },
 
     persist: () => {
-      const { transactions, categories, budgets, goals, investments, savingsPots, settings } = get();
+      const { transactions, categories, budgets, goals, investments, savingsPots, plannedEvents, settings } = get();
       // In cloud mode we still cache locally for instant reloads / offline read.
-      saveData({ transactions, categories, budgets, goals, investments, savingsPots, settings });
+      saveData({ transactions, categories, budgets, goals, investments, savingsPots, plannedEvents, settings });
     },
 
     addTransaction: (t) => {
@@ -743,6 +792,36 @@ export const useStore = create<StoreState>((set, get) => {
       pushMany('savings_pots', get().savingsPots.filter((p) => byPot.has(p.id)));
     },
 
+    addPlannedEvent: (e) => {
+      const ev: PlannedEvent = { ...e, id: uid('pe'), done: {}, createdAt: localDateKey(), createdBy: get().userId ?? undefined };
+      set((s) => ({ plannedEvents: [...s.plannedEvents, ev] }));
+      get().persist(); push('planned_events', ev);
+    },
+    updatePlannedEvent: (id, patch) => {
+      set((s) => ({ plannedEvents: s.plannedEvents.map((e) => (e.id === id ? { ...e, ...patch } : e)) }));
+      get().persist(); const e = get().plannedEvents.find((x) => x.id === id); if (e) push('planned_events', e);
+    },
+    deletePlannedEvent: (id) => {
+      // Transactions already logged from it stay: they are real spending.
+      set((s) => ({ plannedEvents: s.plannedEvents.filter((e) => e.id !== id) }));
+      get().persist(); del('planned_events', [id]);
+    },
+    logPlannedOccurrence: (eventId, date, amount) => {
+      const ev = get().plannedEvents.find((x) => x.id === eventId);
+      const typed = amount ?? ev?.amount ?? 0;
+      if (!ev || ev.done?.[date] || !(typed > 0)) return;
+      applyPlannedLogs([{ eventId, date, mark: plannedTxId(eventId, date), tx: plannedTx(ev, date, typed) }]);
+    },
+    skipPlannedOccurrence: (eventId, date) => {
+      const ev = get().plannedEvents.find((x) => x.id === eventId);
+      if (!ev || ev.done?.[date]) return;
+      applyPlannedLogs([{ eventId, date, mark: SKIPPED }]);
+    },
+    runPlannedPosting: () => {
+      const due = dueToLog(get().plannedEvents, localDateKey()).filter((d) => d.auto);
+      applyPlannedLogs(due.map((d) => ({ eventId: d.event.id, date: d.date, mark: plannedTxId(d.event.id, d.date), tx: plannedTx(d.event, d.date) })));
+    },
+
     addInvestment: (i) => {
       const inv: Investment = { ...i, id: uid('iv') };
       set((s) => ({ investments: [...s.investments, inv] }));
@@ -850,7 +929,7 @@ export const useStore = create<StoreState>((set, get) => {
       return false;
     },
     restore: (data) => {
-      set({ ...data, savingsPots: data.savingsPots ?? [] });
+      set({ ...data, savingsPots: data.savingsPots ?? [], plannedEvents: data.plannedEvents ?? [] });
       get().persist();
       applyTheme(data.settings.theme);
       // push a full restore up to the cloud
@@ -862,6 +941,7 @@ export const useStore = create<StoreState>((set, get) => {
         pushMany('goals', data.goals);
         pushMany('investments', data.investments);
         pushMany('savings_pots', data.savingsPots ?? []);
+        pushMany('planned_events', data.plannedEvents ?? []);
       }
     },
     resetAll: async () => {
@@ -873,6 +953,7 @@ export const useStore = create<StoreState>((set, get) => {
         await cloud.remove('goals', s.goals.map((r) => r.id));
         await cloud.remove('investments', s.investments.map((r) => r.id));
         await cloud.remove('savings_pots', s.savingsPots.map((r) => r.id));
+        await cloud.remove('planned_events', s.plannedEvents.map((r) => r.id));
         set({ ...emptyData() });
         get().persist();
         return;

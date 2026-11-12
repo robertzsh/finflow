@@ -1,5 +1,6 @@
 import { addWeeks, addMonths, addQuarters, addYears, parseISO, isAfter, format } from 'date-fns';
 import type { Transaction, RecurringFrequency, Category } from '@/types';
+import { isPlannedTxId } from './planned';
 
 export function nextDate(from: Date, freq: RecurringFrequency): Date {
   switch (freq) {
@@ -31,6 +32,9 @@ function recurringTemplates(txs: Transaction[], categories: Category[]): { t: Tr
     // Bills only. Income (Salary/Bonuri) is handled by standing-income, never here —
     // otherwise a recurring salary gets auto-posted twice and inflates monthly income.
     if (t.type !== 'expense') continue;
+    // Logged from a planned event: the event projects its own future occurrences, so
+    // treating this as a template would show (and auto-post) the same bill twice.
+    if (isPlannedTxId(t.id)) continue;
     const isRecur = (t.recurring && t.frequency) || sub.has(t.categoryId);
     if (!isRecur) continue;
     const freq = (t.frequency ?? 'monthly') as RecurringFrequency;

@@ -29,7 +29,8 @@ self.addEventListener('push', (event) => {
     body,
     icon: './icons/icon-192.png',
     badge: './icons/icon-192.png',
-    tag: 'finflow-reminder',
+    // Event reminders carry their own tag so two on the same day don't replace each other.
+    tag: data.tag || 'finflow-reminder',
     renotify: true,
     data: { url: data.url || './' },
   }));
@@ -40,7 +41,15 @@ self.addEventListener('notificationclick', (event) => {
   const target = (event.notification.data && event.notification.data.url) || './';
   event.waitUntil((async () => {
     const clients = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
-    for (const c of clients) { if ('focus' in c) { c.focus(); return; } }
+    for (const c of clients) {
+      if (!('focus' in c)) continue;
+      await c.focus();
+      // Take an already-open app to the page the notification is about (e.g. the schedule).
+      if (target !== './' && 'navigate' in c) {
+        try { await c.navigate(new URL(target, self.registration.scope).href); } catch { /* not controlled by this worker */ }
+      }
+      return;
+    }
     if (self.clients.openWindow) await self.clients.openWindow(target);
   })());
 });

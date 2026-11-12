@@ -1,7 +1,7 @@
 import { useMemo, useState, useEffect } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { useNavigate } from 'react-router-dom';
-import { Search, Plus, LayoutDashboard, ArrowLeftRight, Target, LineChart, CalendarDays, FileBarChart, Settings, PiggyBank } from 'lucide-react';
+import { Search, Plus, LayoutDashboard, ArrowLeftRight, Target, LineChart, CalendarDays, CalendarClock, FileBarChart, Settings, PiggyBank } from 'lucide-react';
 import { useStore } from '@/store/useStore';
 import { formatMoney } from '@/lib/format';
 import { CategoryIcon } from '@/components/ui/CategoryIcon';
@@ -15,6 +15,7 @@ const PAGES = [
   { label: 'Economii', to: '/savings', icon: PiggyBank },
   { label: 'Investments', to: '/investments', icon: LineChart },
   { label: 'Calendar', to: '/calendar', icon: CalendarDays },
+  { label: 'Schedule', to: '/schedule', icon: CalendarClock },
   { label: 'Reports', to: '/reports', icon: FileBarChart },
   { label: 'Settings', to: '/settings', icon: Settings },
 ];

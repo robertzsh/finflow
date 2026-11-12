@@ -14,7 +14,8 @@ import { UpdateToast } from '@/components/UpdateToast';
 import { useHotkey } from '@/hooks/useHotkeys';
 import { useIdleLock } from '@/hooks/useIdleLock';
 import { setInsightCurrency } from '@/lib/insights';
-import { currencySymbol } from '@/lib/format';
+import { currencySymbol, localDateKey } from '@/lib/format';
+import { useToday } from '@/hooks/useToday';
 import { useAura } from '@/aura/useAura';
 import type { AuraGate } from '@/aura/AuraApp';
 
@@ -27,6 +28,7 @@ const Savings = lazy(() => import('@/features/savings/Savings'));
 const Budgets = lazy(() => import('@/features/budgets/Budgets'));
 const Investments = lazy(() => import('@/features/investments/Investments'));
 const Calendar = lazy(() => import('@/features/calendar/Calendar'));
+const Schedule = lazy(() => import('@/features/schedule/Schedule'));
 const Reports = lazy(() => import('@/features/reports/Reports'));
 const SettingsPage = lazy(() => import('@/features/settings/Settings'));
 // The Pink Aura skin is its own UI (src/aura), loaded only when that theme is on.
@@ -75,6 +77,17 @@ export default function App() {
       try { runAutoSave(); } catch (e) { console.warn('auto-save skipped', e); }
     }
   }, [ready, cloud, authed, potCount, runAutoSave]);
+
+  // And for planned events set to log themselves (idempotent: deterministic transaction ids).
+  // Re-runs when an event changes and when the day rolls over in a long-open PWA.
+  const runPlannedPosting = useStore((s) => s.runPlannedPosting);
+  const plannedEvents = useStore((s) => s.plannedEvents);
+  const todayKey = localDateKey(useToday());
+  useEffect(() => {
+    if (ready && (!cloud || authed)) {
+      try { runPlannedPosting(); } catch (e) { console.warn('planned posting skipped', e); }
+    }
+  }, [ready, cloud, authed, plannedEvents, todayKey, runPlannedPosting]);
 
   useHotkey('mod+k', (e) => { e.preventDefault(); setPaletteOpen((v) => !v); }, []);
   useHotkey('mod+n', (e) => { e.preventDefault(); setQuickAdd(true); }, []);
@@ -131,6 +144,7 @@ export default function App() {
             <Route path="/budgets" element={<Budgets />} />
             <Route path="/investments" element={<Investments />} />
             <Route path="/calendar" element={<Calendar />} />
+            <Route path="/schedule" element={<Schedule />} />
             <Route path="/reports" element={<Reports />} />
             <Route path="/settings" element={<SettingsPage />} />
             <Route path="*" element={<Navigate to="/" replace />} />

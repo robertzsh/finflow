@@ -1,6 +1,6 @@
 import { supabase } from './supabase';
 import type {
-  Transaction, Budget, Goal, Investment, Category, InvestmentPoint, SavingsPot,
+  Transaction, Budget, Goal, Investment, Category, InvestmentPoint, SavingsPot, PlannedEvent,
 } from '@/types';
 
 // ---------------------------------------------------------------------------
@@ -63,7 +63,22 @@ const potToRow = (p: SavingsPot, h: string, uid: string) => {
   return row;
 };
 
-export type Table = 'transactions' | 'budgets' | 'goals' | 'investments' | 'categories' | 'savings_pots';
+const rowToEvent = (r: any): PlannedEvent => ({
+  id: r.id, title: r.title, date: r.date, time: r.time ?? undefined, categoryId: r.category_id ?? undefined,
+  amount: r.amount != null ? Number(r.amount) : undefined, currency: r.currency ?? undefined, payer: r.payer ?? undefined,
+  repeat: r.repeat ?? undefined, until: r.until ?? undefined, autoLog: r.auto_log || undefined,
+  remindDays: (r.remind_days ?? []) as number[], done: (r.done ?? {}) as Record<string, string>,
+  notes: r.notes ?? undefined, createdAt: r.created_at ?? '', createdBy: r.created_by ?? undefined,
+});
+const eventToRow = (e: PlannedEvent, h: string, uid: string) => ({
+  id: e.id, household_id: h, title: e.title, date: e.date, time: e.time ?? null, category_id: e.categoryId ?? null,
+  amount: e.amount ?? null, currency: e.currency ?? null, payer: e.payer ?? null,
+  repeat: e.repeat ?? null, until: e.until ?? null, auto_log: !!e.autoLog,
+  remind_days: e.remindDays ?? [], done: e.done ?? {},
+  notes: e.notes ?? null, created_at: e.createdAt || null, created_by: e.createdBy ?? uid,
+});
+
+export type Table = 'transactions' | 'budgets' | 'goals' | 'investments' | 'categories' | 'savings_pots' | 'planned_events';
 const TO_ROW: Record<Table, (o: any, h: string, uid: string) => any> = {
   transactions: (o, h, uid) => txToRow(o, h, uid),
   budgets: (o, h) => budgetToRow(o, h),
@@ -71,10 +86,11 @@ const TO_ROW: Record<Table, (o: any, h: string, uid: string) => any> = {
   investments: (o, h) => invToRow(o, h),
   categories: (o, h) => catToRow(o, h),
   savings_pots: (o, h, uid) => potToRow(o, h, uid),
+  planned_events: (o, h, uid) => eventToRow(o, h, uid),
 };
 
 const MAPPERS: Record<Table, (r: any) => any> = {
-  transactions: rowToTx, budgets: rowToBudget, goals: rowToGoal, investments: rowToInv, categories: rowToCat, savings_pots: rowToPot,
+  transactions: rowToTx, budgets: rowToBudget, goals: rowToGoal, investments: rowToInv, categories: rowToCat, savings_pots: rowToPot, planned_events: rowToEvent,
 };
 
 // ---------------------------------------------------------------------------
@@ -105,7 +121,11 @@ export function onAuthChange(cb: (userId: string | null) => void) {
 // ---------------------------------------------------------------------------
 // Push notification subscriptions (daily reminders)
 // ---------------------------------------------------------------------------
-export interface PushPref { hours: number[]; tz: string; enabled: boolean }
+export interface PushPref {
+  hours: number[]; tz: string; enabled: boolean;
+  eventsEnabled: boolean;   // reminders about planned events (on unless switched off)
+  eventHour: number;        // local hour those are sent at
+}
 export async function savePushSubscription(s: { endpoint: string; p256dh: string; auth: string; hours: number[]; tz: string }) {
   const uid = await getUserId();
   if (!uid) return;
@@ -117,15 +137,30 @@ export async function savePushSubscription(s: { endpoint: string; p256dh: string
   );
   if (error) throw error;
 }
-export async function updatePushPref(endpoint: string, patch: Partial<PushPref>) {
+export async function updatePushPref(endpoint: string, patch: Partial<Pick<PushPref, 'hours' | 'tz' | 'enabled'>>) {
   await supabase!.from('push_subscriptions').update(patch).eq('endpoint', endpoint);
 }
 export async function removePushSubscription(endpoint: string) {
   await supabase!.from('push_subscriptions').delete().eq('endpoint', endpoint);
 }
 export async function getPushPref(endpoint: string): Promise<PushPref | null> {
-  const { data } = await supabase!.from('push_subscriptions').select('hours, tz, enabled').eq('endpoint', endpoint).maybeSingle();
-  return data ? { hours: data.hours ?? [], tz: data.tz, enabled: data.enabled } : null;
+  const q = (cols: string) => supabase!.from('push_subscriptions').select(cols).eq('endpoint', endpoint).maybeSingle();
+  let { data, error }: { data: any; error: any } = await q('hours, tz, enabled, events_enabled, event_hour');
+  // events_enabled / event_hour come from migration_planned_events.sql — fall back if it hasn't run
+  if (error) ({ data } = await q('hours, tz, enabled'));
+  return data ? {
+    hours: data.hours ?? [], tz: data.tz, enabled: data.enabled,
+    eventsEnabled: data.events_enabled ?? true, eventHour: data.event_hour ?? 9,
+  } : null;
+}
+/** Per-device settings for planned-event reminders. False when the DB hasn't been migrated yet. */
+export async function updateEventPushPref(endpoint: string, patch: { eventsEnabled?: boolean; eventHour?: number }): Promise<boolean> {
+  const row: Record<string, any> = {};
+  if (patch.eventsEnabled !== undefined) row.events_enabled = patch.eventsEnabled;
+  if (patch.eventHour !== undefined) row.event_hour = patch.eventHour;
+  if (!Object.keys(row).length) return true;
+  const { error } = await supabase!.from('push_subscriptions').update(row).eq('endpoint', endpoint);
+  return !error;
 }
 
 // ---------------------------------------------------------------------------
@@ -198,13 +233,14 @@ export async function setProfileName(uid: string, name: string): Promise<boolean
 // Data: bulk fetch + single-row upsert/delete
 // ---------------------------------------------------------------------------
 export async function fetchAll(householdId: string) {
-  const [tx, bg, gl, iv, ct, sp] = await Promise.all([
+  const [tx, bg, gl, iv, ct, sp, pe] = await Promise.all([
     supabase!.from('transactions').select('*').eq('household_id', householdId).order('date', { ascending: false }),
     supabase!.from('budgets').select('*').eq('household_id', householdId),
     supabase!.from('goals').select('*').eq('household_id', householdId),
     supabase!.from('investments').select('*').eq('household_id', householdId),
     supabase!.from('categories').select('*').eq('household_id', householdId),
     supabase!.from('savings_pots').select('*').eq('household_id', householdId), // empty if the migration hasn't run
+    supabase!.from('planned_events').select('*').eq('household_id', householdId), // same: empty until migration_planned_events.sql runs
   ]);
   return {
     transactions: (tx.data ?? []).map(rowToTx),
@@ -213,6 +249,7 @@ export async function fetchAll(householdId: string) {
     investments: (iv.data ?? []).map(rowToInv),
     categories: (ct.data ?? []).map(rowToCat),
     savingsPots: (sp.data ?? []).map(rowToPot),
+    plannedEvents: (pe.data ?? []).map(rowToEvent),
   };
 }
 
@@ -290,7 +327,7 @@ export type ChangeEvent = { table: Table; type: 'INSERT' | 'UPDATE' | 'DELETE'; 
 // Apply changes incrementally (never a full-table replace), so a locally-added row
 // can't be wiped by an in-flight refresh. Each partner's change is merged by id.
 export function subscribe(householdId: string, onEvent: (e: ChangeEvent) => void) {
-  const tables: Table[] = ['transactions', 'budgets', 'goals', 'investments', 'categories', 'savings_pots'];
+  const tables: Table[] = ['transactions', 'budgets', 'goals', 'investments', 'categories', 'savings_pots', 'planned_events'];
   const channel = supabase!.channel(`hh-${householdId}`);
   for (const t of tables) {
     channel.on('postgres_changes',

@@ -1,5 +1,5 @@
 import {
-  LayoutDashboard, ArrowLeftRight, Target, Wallet, LineChart, CalendarDays, FileBarChart, Settings, PiggyBank,
+  LayoutDashboard, ArrowLeftRight, Target, Wallet, LineChart, CalendarDays, CalendarClock, FileBarChart, Settings, PiggyBank,
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 
@@ -15,6 +15,7 @@ export const NAV: NavItem[] = [
   { to: '/savings', label: 'Economii', icon: PiggyBank },
   { to: '/investments', label: 'Investments', icon: LineChart },
   { to: '/calendar', label: 'Calendar', icon: CalendarDays },
+  { to: '/schedule', label: 'Schedule', icon: CalendarClock },
   { to: '/reports', label: 'Reports', icon: FileBarChart },
   { to: '/settings', label: 'Settings', icon: Settings },
 ];

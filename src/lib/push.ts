@@ -71,11 +71,20 @@ export async function disablePush(): Promise<void> {
 }
 
 /** Reads whether this device currently has reminders on, and at what times. */
-export async function reminderState(): Promise<{ on: boolean; hours: number[] } | null> {
-  const fallback = { on: false, hours: [10, 22] };
+export async function reminderState(): Promise<{ on: boolean; hours: number[]; eventsOn: boolean; eventHour: number } | null> {
+  const fallback = { on: false, hours: [10, 22], eventsOn: true, eventHour: 9 };
   if (!pushSupported() || Notification.permission !== 'granted') return fallback;
   const endpoint = await currentEndpoint();
   if (!endpoint) return fallback;
   const pref = await cloud.getPushPref(endpoint);
-  return { on: !!pref?.enabled, hours: pref?.hours?.length ? pref.hours : [10, 22] };
+  return {
+    on: !!pref?.enabled, hours: pref?.hours?.length ? pref.hours : [10, 22],
+    eventsOn: pref?.eventsEnabled ?? true, eventHour: pref?.eventHour ?? 9,
+  };
+}
+
+/** Switch planned-event reminders on/off, or change their hour, for this device. */
+export async function setEventReminders(patch: { eventsEnabled?: boolean; eventHour?: number }): Promise<boolean> {
+  const endpoint = await currentEndpoint();
+  return endpoint ? cloud.updateEventPushPref(endpoint, patch) : false;
 }

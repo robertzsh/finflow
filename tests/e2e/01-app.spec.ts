@@ -23,6 +23,7 @@ test.describe('App shell, navigation, routing, layout', () => {
       ['Goals', /goals/i],
       ['Investments', /investment/i],
       ['Calendar', /calendar|august|september/i],
+      ['Schedule', /schedule/i],
       ['Reports', /report/i],
       ['Settings', /settings|appearance/i],
     ] as const) {

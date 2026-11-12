@@ -28,6 +28,7 @@ const Savings = lazy(() => import('@/aura/features/savings/Savings'));
 const Budgets = lazy(() => import('@/aura/features/budgets/Budgets'));
 const Investments = lazy(() => import('@/aura/features/investments/Investments'));
 const Calendar = lazy(() => import('@/aura/features/calendar/Calendar'));
+const Schedule = lazy(() => import('@/aura/features/schedule/Schedule'));
 const Reports = lazy(() => import('@/aura/features/reports/Reports'));
 const SettingsPage = lazy(() => import('@/aura/features/settings/Settings'));
 
@@ -81,6 +82,7 @@ export default function AuraApp({ gate, paletteOpen, setPaletteOpen, quickAdd, s
                   <Route path="/budgets" element={<Budgets />} />
                   <Route path="/investments" element={<Investments />} />
                   <Route path="/calendar" element={<Calendar />} />
+                  <Route path="/schedule" element={<Schedule />} />
                   <Route path="/reports" element={<Reports />} />
                   <Route path="/settings" element={<SettingsPage />} />
                   <Route path="*" element={<Navigate to="/" replace />} />

@@ -75,6 +75,31 @@ on her phone.
 
 ---
 
+## 6. Planned-event reminders (Schedule page)
+
+The same function also reminds each of you about planned events (dentist, loan
+installment, ITP…) the number of days ahead you chose on the event, and from the
+25th sends one "next month ahead" summary. Two one-time steps:
+
+1. **SQL Editor** → paste `supabase/migration_planned_events.sql` → **Run**. It creates
+   the `planned_events` table and adds three columns to `push_subscriptions`.
+2. Redeploy the function, which now also uses `supabase/functions/_shared/`:
+
+   ```bash
+   supabase functions deploy send-reminders --no-verify-jwt
+   ```
+
+   (Deploying from the Dashboard instead? Add `_shared/plannedOccurrences.ts` as a
+   second file next to `index.ts`, keeping the `../_shared/` import path.)
+
+Devices that already have reminders on get event reminders automatically, at 09:00
+local time. Change the hour or switch them off in **Settings → Daily reminders →
+Planned-event reminders**. An event for one of you reminds only that person; an event
+for "Both" reminds both. The notification shows the event's name, date and amount on
+the lock screen.
+
+---
+
 ### Test it without waiting a day
 
 Temporarily set your reminder time to the **next whole hour**, then either wait
@@ -85,8 +110,12 @@ curl -X POST 'https://<PROJECT_REF>.supabase.co/functions/v1/send-reminders' \
   -H 'x-cron-secret: <YOUR_CRON_SECRET>'
 ```
 
-It replies `{"sent":N,"cleaned":M}`. If your current local hour matches your
+It replies `{"sent":N,"events":E,"cleaned":M}`. If your current local hour matches your
 chosen time and you haven't been reminded today, the notification arrives.
+
+To test an event reminder, plan an event for tomorrow with "1 day before" ticked and
+trigger the function any time after your event-reminder hour: `events` goes up by one
+per device, and a second call sends nothing (each reminder goes out once).
 
 ### Notes
 

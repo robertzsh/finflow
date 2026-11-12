@@ -29,6 +29,7 @@ test.describe('Pink Aura skin', () => {
       ['/savings', /economii/i],
       ['/investments', /investments/i],
       ['/calendar', /calendar/i],
+      ['/schedule', /schedule/i],
       ['/reports', /reports/i],
       ['/settings', /settings/i],
     ] as const) {

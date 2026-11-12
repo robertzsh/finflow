@@ -54,7 +54,7 @@ export function Sidebar({ onQuickAdd }: { onQuickAdd: () => void }) {
 }
 
 const MOBILE_MAIN = NAV.slice(0, 4);          // Dashboard, Transactions, Goals, Budgets
-const MOBILE_MORE = NAV.slice(4);             // Economii, Investments, Calendar, Reports, Settings
+const MOBILE_MORE = NAV.slice(4);             // Economii, Investments, Calendar, Schedule, Reports, Settings
 
 export function MobileNav() {
   const [moreOpen, setMoreOpen] = useState(false);

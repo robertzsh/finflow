@@ -104,6 +104,18 @@ _Avoid_: Savings pot, target
 Money added toward a goal on a given day.
 _Avoid_: Deposit, payment
 
+**Planned event**:
+Something with a date the household wants to see coming: an appointment, a loan installment, a car deadline. It may repeat, may end on a date, and may carry an expected cost.
+_Avoid_: Appointment (when meaning all of them), task, to-do
+
+**Schedule**:
+Everything dated that lies ahead, month by month: planned events, the next occurrences of recurring bills, and standing income.
+_Avoid_: Agenda, timeline, upcoming list
+
+**Event reminder**:
+A phone notification sent a set number of days before a planned event. Different from the daily reminder, which only nudges a member to log spending.
+_Avoid_: Alert, alarm
+
 **Monthly review**:
 A look back at one finished month: what came in, what went out, how budgets went and who owes whom.
 _Avoid_: Report, statement

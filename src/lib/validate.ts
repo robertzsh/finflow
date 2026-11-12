@@ -10,6 +10,8 @@ const budget = z.object({ categoryId: z.string(), amount: z.number() }).passthro
 const inv = z.object({ id: z.string() }).passthrough();
 const pot = z.object({ id: z.string(), name: z.string(), startBalance: z.number(), movements: z.array(z.object({ id: z.string(), date: z.string(), amount: z.number(), base: z.number() }).passthrough()) }).passthrough();
 
+const planned = z.object({ id: z.string(), title: z.string(), date: z.string() }).passthrough();
+
 export const AppDataSchema = z.object({
   transactions: z.array(tx),
   categories: z.array(cat),
@@ -17,6 +19,7 @@ export const AppDataSchema = z.object({
   goals: z.array(goal).optional().default([]),
   investments: z.array(inv).optional().default([]),
   savingsPots: z.array(pot).optional().default([]),
+  plannedEvents: z.array(planned).optional().default([]),
   settings: z.object({}).passthrough(),
 }).passthrough();
 
