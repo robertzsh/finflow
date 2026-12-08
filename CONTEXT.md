@@ -78,6 +78,32 @@ _Avoid_: Sync, upload
 A statement row that looks like a transaction already entered by hand (same amount, a few days apart, similar merchant). A member confirms or rejects it; it is never merged silently.
 _Avoid_: Duplicate, auto-merge
 
+### Investing
+
+**Portfolio**:
+A member's holdings. The household's portfolio is both members' together.
+_Avoid_: Account, wallet
+
+**Holding**:
+One thing a member invests in and tracks the value of: a stock, an ETF, crypto, a pension, a deposit, or cash at a broker. It belongs to one member; one not yet assigned shows as Unassigned.
+_Avoid_: Position, asset, investment (for one item)
+
+**Trade**:
+One line of a holding's history at the broker: a buy, a sell, a dividend, a split, or interest on cash. A holding with trades takes its units and invested amount from them.
+_Avoid_: Order, transaction (a transaction is household spending or income)
+
+**Broker import**:
+Bringing a broker's history export (Trading 212) into one member's portfolio. Importing the same file again adds only the trades that are new.
+_Avoid_: Sync, upload
+
+**Sold position**:
+A holding whose trades have sold every share. It is hidden from the list but kept for the tax summary.
+_Avoid_: Closed, archived
+
+**Tax summary**:
+An estimate of one member's Romanian tax on a year's investment income (capital gains, dividends, interest), to prepare Declarația Unică.
+_Avoid_: Tax report, tax return
+
 ### Planning
 
 **Base currency**:

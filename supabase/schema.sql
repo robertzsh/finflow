@@ -84,7 +84,8 @@ create table if not exists investments (
   id text primary key default gen_random_uuid()::text,
   household_id uuid not null references households(id) on delete cascade,
   name text not null, ticker text, kind text, currency text,
-  units numeric, cost_basis numeric, current_value numeric, history jsonb default '[]'
+  units numeric, cost_basis numeric, current_value numeric, history jsonb default '[]',
+  owner text, isin text, quote_currency text, broker text, trades jsonb not null default '[]'
 );
 
 create table if not exists savings_pots (

@@ -161,8 +161,8 @@ export function parseBankCSV(text: string, cats: Category[]): Partial<Transactio
 }
 
 // ---------------------------------------------------------------------------
-// Investment CSV import — tolerant to Trading 212 exports and simple sheets.
-// Aggregates buy/sell rows per ticker into a holding (units + cost basis).
+// Investment CSV import for simple holdings sheets (a Trading 212 history export goes
+// through src/lib/t212.ts instead). Aggregates buy/sell rows per ticker into a holding.
 // ---------------------------------------------------------------------------
 function splitCsvLine(line: string): string[] {
   const out: string[] = []; let cur = ''; let q = false;

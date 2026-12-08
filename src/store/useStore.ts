@@ -9,6 +9,7 @@ import { CLOUD_ENABLED } from '@/lib/config';
 import * as cloud from '@/lib/cloud';
 import { fetchFxRates, snapshotRates, rateForDate } from '@/lib/rates';
 import { fetchCryptoPrices, fetchStockQuote } from '@/lib/prices';
+import { mergeBrokerImport, convertAmount, type BrokerImport, type ImportOutcome } from '@/lib/portfolio';
 import { setMoneyPrivacy, localDateKey, localMonthKey } from '@/lib/format';
 import { dueOccurrences } from '@/lib/recurring';
 import { dueAutoSaves } from '@/lib/savings';
@@ -128,6 +129,8 @@ interface StoreState extends AppData {
   pricesState: 'idle' | 'loading' | 'error';
   refreshPrices: () => Promise<void>;
   importInvestments: (list: { name: string; ticker?: string; kind: string; units: number; costBasis: number; currency: string }[]) => number;
+  /** Add a broker export's trades to one member's holdings (idempotent: known trades are skipped). */
+  importBrokerTrades: (imp: BrokerImport, owner?: string) => ImportOutcome;
 
   updateSettings: (patch: Partial<Settings>) => void;
   refreshRates: () => Promise<boolean>;
@@ -856,13 +859,18 @@ export const useStore = create<StoreState>((set, get) => {
             updates.set(i.id, { currentValue: Math.round(q.price * i.units * 100) / 100 });
           }
         }
-        // Stocks / ETFs — Finnhub (needs the user's key). Native currency assumed = holding currency.
+        // Stocks / ETFs — Finnhub (needs the user's key). Its free tier quotes US listings, in
+        // USD unless the holding says otherwise; the price is converted into the holding's
+        // currency (a Trading 212 holding is kept in the account currency, e.g. EUR).
         const key = s.settings.finnhubKey;
         if (key) {
-          for (const i of invs.filter((x) => (x.kind === 'Stock' || x.kind === 'ETF') && x.ticker)) {
+          for (const i of invs.filter((x) => (x.kind === 'Stock' || x.kind === 'ETF') && x.ticker && x.units > 0)) {
             const q = await fetchStockQuote(i.ticker!, key); if (!q) continue;
+            const ccy = i.currency ?? s.settings.currency;
+            const unit = convertAmount(q.price, i.quoteCurrency ?? 'USD', ccy, s.settings.fxRates);
+            if (unit === undefined) continue;
             quotes[i.id] = { changePct: q.changePct, price: q.price };
-            updates.set(i.id, { currentValue: Math.round(q.price * i.units * 100) / 100 });
+            updates.set(i.id, { currentValue: Math.round(unit * i.units * 100) / 100 });
           }
         }
       } catch { /* ignore */ }
@@ -894,6 +902,18 @@ export const useStore = create<StoreState>((set, get) => {
       set((s) => ({ investments: [...s.investments, ...mapped] }));
       get().persist(); pushMany('investments', mapped);
       return mapped.length;
+    },
+    importBrokerTrades: (imp, owner) => {
+      const outcome = mergeBrokerImport(get().investments, imp, owner, () => uid('iv'));
+      if (!outcome.holdings.length) return outcome;
+      const byId = new Map(outcome.holdings.map((h) => [h.id, h] as const));
+      set((s) => {
+        const known = new Set(s.investments.map((i) => i.id));
+        return { investments: [...s.investments.map((i) => byId.get(i.id) ?? i), ...outcome.holdings.filter((h) => !known.has(h.id))] };
+      });
+      get().persist();
+      pushMany('investments', outcome.holdings);
+      return outcome;
     },
 
     updateSettings: (patch) => {

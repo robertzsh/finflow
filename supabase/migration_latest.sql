@@ -102,3 +102,13 @@ begin
     alter table push_subscriptions add column if not exists event_log jsonb not null default '{}'::jsonb;
   end if;
 end $$;
+
+-- ---------------------------------------------------------------------------
+-- Portfolio (migration_portfolio.sql): holding owner, broker trades
+-- ---------------------------------------------------------------------------
+
+alter table investments add column if not exists owner text;           -- member (profile) id; null = not assigned yet
+alter table investments add column if not exists isin text;
+alter table investments add column if not exists quote_currency text;  -- currency the live price is quoted in (USD, EUR, GBX…)
+alter table investments add column if not exists broker text;          -- e.g. 'Trading 212'
+alter table investments add column if not exists trades jsonb not null default '[]'::jsonb;

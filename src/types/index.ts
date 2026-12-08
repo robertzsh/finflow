@@ -66,9 +66,27 @@ export interface GoalContribution {
   by?: string;    // member id who contributed
 }
 
-export type InvestmentKind = 'Stock' | 'ETF' | 'Crypto' | 'Savings' | 'Pension';
+export type InvestmentKind = 'Stock' | 'ETF' | 'Crypto' | 'Savings' | 'Pension' | 'Cash';
 
 export interface InvestmentPoint { date: string; value: number; }
+
+export type TradeKind = 'buy' | 'sell' | 'dividend' | 'interest' | 'split';
+
+/** One line of a holding's history at the broker. Amounts are positive; the kind gives the direction. */
+export interface Trade {
+  id: string;               // `t212-<broker id>` when imported, so importing the same file twice adds nothing
+  date: string;             // yyyy-mm-dd
+  time?: string;            // HH:mm:ss, orders trades on the same day
+  kind: TradeKind;
+  units?: number;           // shares bought / sold; for a split, the change in shares (+ or −)
+  total: number;            // cash in `currency`: paid for a buy (fees included), received for a sell
+                            // (after fees), received for a dividend or interest (after tax withheld abroad)
+  currency: CurrencyCode;   // the broker account's currency the cash moved in
+  price?: number;           // price per share…
+  priceCurrency?: string;   // …in the currency it is quoted in (USD, EUR, GBX…)
+  withheld?: number;        // tax withheld abroad on a dividend…
+  withheldCurrency?: string; // …and its currency
+}
 
 export interface Investment {
   id: string;
@@ -80,6 +98,11 @@ export interface Investment {
   currentValue: number;    // current market value (in the item's currency)
   history: InvestmentPoint[];
   currency?: CurrencyCode; // defaults to the app base currency (RON)
+  owner?: string;          // member id whose portfolio this is; undefined = not assigned to a member yet
+  isin?: string;
+  quoteCurrency?: string;  // currency the live price is quoted in (USD for AAPL), when it differs from `currency`
+  broker?: string;         // e.g. 'Trading 212'
+  trades?: Trade[];        // when present, units and costBasis are calculated from these
 }
 
 export interface SavingsMovement {

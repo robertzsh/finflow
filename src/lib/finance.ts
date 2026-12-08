@@ -1,5 +1,6 @@
 import { format, parseISO, startOfMonth, subMonths, isSameMonth, differenceInCalendarDays } from 'date-fns';
 import type { Transaction, Category, Budget, Investment, Goal, CurrencyCode, FxRates } from '@/types';
+import { holdingValueAsOf } from '@/lib/portfolio';
 
 const NO_FX: FxRates = { RON: 1, EUR: 5.0, USD: 4.6, GBP: 5.9 };
 
@@ -274,7 +275,7 @@ export function investmentAllocation(inv: Investment[], rates?: FxRates) {
   const map = new Map<string, number>();
   for (const i of inv) map.set(i.kind, (map.get(i.kind) ?? 0) + toBase(i.currentValue, i.currency, rates));
   const palette: Record<string, string> = {
-    Stock: '#eab308', ETF: '#f59e0b', Crypto: '#fbbf24', Savings: '#3b82f6', Pension: '#a855f7',
+    Stock: '#eab308', ETF: '#f59e0b', Crypto: '#fbbf24', Savings: '#3b82f6', Pension: '#a855f7', Cash: '#14b8a6',
   };
   return [...map.entries()].map(([name, value]) => ({ name, value: r2(value), color: palette[name] ?? '#eab308' }));
 }
@@ -284,11 +285,7 @@ export function investmentAllocation(inv: Investment[], rates?: FxRates) {
 export function investmentValueAsOf(inv: Investment[], ref: Date, rates?: FxRates): number {
   const cutoff = format(new Date(ref.getFullYear(), ref.getMonth() + 1, 0), 'yyyy-MM-dd'); // last day of month
   let total = 0;
-  for (const i of inv) {
-    const pts = [...(i.history ?? [])].filter((p) => p.date <= cutoff).sort((a, b) => (a.date < b.date ? -1 : 1));
-    const v = pts.length ? pts[pts.length - 1].value : i.currentValue;
-    total += toBase(v, i.currency, rates);
-  }
+  for (const i of inv) total += toBase(holdingValueAsOf(i, cutoff), i.currency, rates);
   return total;
 }
 
@@ -306,10 +303,18 @@ export function netWorthSeries(txs: Transaction[], inv: Investment[], months = 1
   return out;
 }
 
-export function investmentHistory(inv: Investment[], rates?: FxRates) {
-  const byMonth = new Map<string, number>();
-  for (const i of inv) for (const p of i.history) byMonth.set(p.date, (byMonth.get(p.date) ?? 0) + toBase(p.value, i.currency, rates));
-  return [...byMonth.entries()].sort().map(([date, value]) => ({ month: format(parseISO(date), 'MMM'), value: r2(value) }));
+/** Portfolio value at the end of each of the last `months` months (in base currency),
+ *  ending with today's value. Every holding counts in every month: one that wasn't
+ *  refreshed on a given day carries its last known value. */
+export function investmentHistory(inv: Investment[], rates?: FxRates, today: Date = new Date(), months = 12) {
+  if (!inv.length) return [];
+  const out: { month: string; value: number }[] = [];
+  for (let m = months - 1; m >= 1; m--) {
+    const ref = startOfMonth(subMonths(today, m));
+    out.push({ month: format(ref, 'MMM'), value: r2(investmentValueAsOf(inv, ref, rates)) });
+  }
+  out.push({ month: format(today, 'MMM'), value: investmentTotals(inv, rates).value });
+  return out;
 }
 
 export function goalETA(g: Goal): string {

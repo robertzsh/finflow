@@ -1,15 +1,18 @@
 import { useStore } from '@/store/useStore';
 import { investmentTotals, investmentAllocation, toBase } from '@/lib/finance';
 import { formatMoney, cx } from '@/lib/format';
+import type { Investment } from '@/types';
 import { Aura } from '@/aura/components/ui/Aura';
 
 /** Hero portfolio card for the Investments tab — an "account card": big serif value,
  *  four mono metric tiles, and a live top-movers activity list, over a soft aura. */
-export function PortfolioCard() {
-  const investments = useStore((s) => s.investments);
+export function PortfolioCard({ investments: inView, label }: { investments?: Investment[]; label?: string } = {}) {
+  const all = useStore((s) => s.investments);
+  const investments = inView ?? all;
   const settings = useStore((s) => s.settings);
   const quotes = useStore((s) => s.quotes);
-  const name = useStore((s) => s.settings.name) || 'You';
+  const settingsName = useStore((s) => s.settings.name) || 'You';
+  const name = label ?? settingsName;
   const cur = settings.currency;
   const fx = settings.fxRates;
 
