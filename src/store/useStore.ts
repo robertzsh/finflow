@@ -128,7 +128,7 @@ interface StoreState extends AppData {
   quotes: Record<string, { changePct: number; price: number }>;
   pricesState: 'idle' | 'loading' | 'error';
   refreshPrices: () => Promise<void>;
-  importInvestments: (list: { name: string; ticker?: string; kind: string; units: number; costBasis: number; currency: string }[]) => number;
+  importInvestments: (list: { name: string; ticker?: string; kind: string; units: number; costBasis: number; currency: string }[], owner?: string) => number;
   /** Add a broker export's trades to one member's holdings (idempotent: known trades are skipped). */
   importBrokerTrades: (imp: BrokerImport, owner?: string) => ImportOutcome;
 
@@ -889,12 +889,12 @@ export const useStore = create<StoreState>((set, get) => {
       get().persist();
       pushMany('investments', get().investments.filter((i) => updates.has(i.id)));
     },
-    importInvestments: (list) => {
+    importInvestments: (list, owner) => {
       const valid = new Set(['RON', 'EUR', 'USD', 'GBP']);
       const base = get().settings.currency;
       const today = localDateKey();
       const mapped: Investment[] = list.map((h) => ({
-        id: uid('iv'), name: h.name, ticker: h.ticker, kind: (h.kind as any) ?? 'Stock',
+        id: uid('iv'), name: h.name, ticker: h.ticker, kind: (h.kind as any) ?? 'Stock', owner,
         currency: (valid.has(h.currency) ? h.currency : base) as any,
         units: h.units, costBasis: h.costBasis, currentValue: h.costBasis,
         history: [{ date: today, value: h.costBasis }],
@@ -904,7 +904,7 @@ export const useStore = create<StoreState>((set, get) => {
       return mapped.length;
     },
     importBrokerTrades: (imp, owner) => {
-      const outcome = mergeBrokerImport(get().investments, imp, owner, () => uid('iv'));
+      const outcome = mergeBrokerImport(get().investments, imp, owner, () => uid('iv'), get().settings.fxRates);
       if (!outcome.holdings.length) return outcome;
       const byId = new Map(outcome.holdings.map((h) => [h.id, h] as const));
       set((s) => {

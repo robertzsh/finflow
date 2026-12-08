@@ -1,10 +1,13 @@
 import type { CurrencyCode, Trade, TradeKind } from '@/types';
+import { localDateKey } from '@/lib/format';
 import type { BrokerImport, ImportedInstrument, ImportedTrade } from '@/lib/portfolio';
 
 // ---------------------------------------------------------------------------
 // Trading 212 history export (History → Export → CSV).
-// Columns are found by name, so both the current export ("Total" + "Currency (Total)")
-// and older ones ("Total (EUR)") work, whichever optional columns were ticked.
+// Columns are found by name, so both the current export ("Time (UTC)", "Total" +
+// "Currency (Total)") and older ones ("Time", "Total (EUR)") work, whichever optional
+// columns were ticked. A multi-currency account mixes currencies row by row (US shares
+// bought in USD, their dividends paid out in RON), so each row keeps its own currency.
 // Buys, sells, dividends, splits and interest on cash are imported; deposits,
 // withdrawals, currency conversions and card spending are counted as not imported.
 // ---------------------------------------------------------------------------
@@ -39,9 +42,18 @@ function hash(s: string): string {
   return (h >>> 0).toString(36);
 }
 
-function splitTime(raw: string): { date: string; time?: string } {
+const pad = (n: number) => String(n).padStart(2, '0');
+
+/** The trade's local date and time. A UTC timestamp ("2026-01-02 21:30:00+00:00", or any
+ *  time under a "Time (UTC)" header) is moved to this device's time zone, so a trade late
+ *  on 31 December counts in the year it happened in Romania. */
+function splitTime(raw: string, utc: boolean): { date: string; time?: string } {
   const t = raw.trim();
-  const iso = t.match(/^(\d{4}-\d{2}-\d{2})[ T]?(\d{2}:\d{2}(:\d{2})?)?/);
+  const iso = t.match(/^(\d{4}-\d{2}-\d{2})[ T]?(\d{2}:\d{2}(:\d{2})?)?(\.\d+)?\s*(Z|[+-]\d{2}:?\d{2})?$/);
+  if (iso && iso[2] && (utc || iso[5])) {
+    const at = new Date(`${iso[1]}T${iso[2].length === 5 ? `${iso[2]}:00` : iso[2]}${iso[5] ? iso[5].replace(/^([+-]\d{2})(\d{2})$/, '$1:$2') : 'Z'}`);
+    if (!Number.isNaN(at.getTime())) return { date: localDateKey(at), time: `${pad(at.getHours())}:${pad(at.getMinutes())}:${pad(at.getSeconds())}` };
+  }
   if (iso) return { date: iso[1], time: iso[2] };
   const dmy = t.match(/^(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})\s*(\d{2}:\d{2}(:\d{2})?)?/);
   if (dmy) return { date: `${dmy[3]}-${dmy[2].padStart(2, '0')}-${dmy[1].padStart(2, '0')}`, time: dmy[4] };
@@ -64,19 +76,23 @@ function headerOf(text: string): string[] {
   return splitCsvLine(first).map((h) => h.toLowerCase());
 }
 
+const isTimeCol = (h: string) => h === 'time' || /^time \(/.test(h);
+const isTotalCol = (h: string) => h === 'total' || /^total \([a-z]{3}\)$/.test(h);
+
 /** True when the text looks like a Trading 212 history export. */
 export function isTrading212CSV(text: string): boolean {
   const h = headerOf(text);
-  return h.includes('action') && h.includes('time') && h.some((c) => c === 'total' || /^total \([a-z]{3}\)$/.test(c));
+  return h.includes('action') && h.some(isTimeCol) && h.some(isTotalCol);
 }
 
 export function parseTrading212CSV(text: string): BrokerImport {
   const lines = text.replace(/^﻿/, '').split(/\r?\n/).filter((l) => l.trim());
   const header = headerOf(text);
   const col = (name: string) => header.indexOf(name);
-  const iAction = col('action'), iTime = col('time'), iIsin = col('isin'), iTicker = col('ticker'), iName = col('name'), iId = col('id');
+  const iAction = col('action'), iTime = header.findIndex(isTimeCol), iIsin = col('isin'), iTicker = col('ticker'), iName = col('name'), iId = col('id');
+  const utc = /utc/.test(header[iTime] ?? '');
   const iShares = col('no. of shares'), iPrice = col('price / share'), iPriceCcy = col('currency (price / share)');
-  const iTotal = header.findIndex((h) => h === 'total' || /^total \([a-z]{3}\)$/.test(h));
+  const iTotal = header.findIndex(isTotalCol);
   const iTotalCcy = col('currency (total)');
   const iWht = col('withholding tax'), iWhtCcy = col('currency (withholding tax)');
   const totalCcyInHeader = header[iTotal]?.match(/\(([a-z]{3})\)/)?.[1]?.toUpperCase();
@@ -86,7 +102,6 @@ export function parseTrading212CSV(text: string): BrokerImport {
   const skipped: Record<string, number> = {};
   const skip = (why: string) => { skipped[why] = (skipped[why] ?? 0) + 1; };
   const seenIds = new Map<string, number>();
-  let accountCurrency: CurrencyCode | undefined;
 
   for (let r = 1; r < lines.length; r++) {
     const c = splitCsvLine(lines[r]);
@@ -97,14 +112,13 @@ export function parseTrading212CSV(text: string): BrokerImport {
 
     const currency = (cell(iTotalCcy) || totalCcyInHeader || '').toUpperCase();
     if (!ACCOUNT_CURRENCIES.has(currency)) { skip(`${action} in ${currency || 'unknown currency'}`); continue; }
-    accountCurrency = accountCurrency ?? (currency as CurrencyCode);
 
     const isin = cell(iIsin) || undefined;
     const ticker = cell(iTicker) || undefined;
     const key = isin ?? ticker;
     if (cls.kind !== 'interest' && !key) { skip(action); continue; }
 
-    const { date, time } = splitTime(cell(iTime));
+    const { date, time } = splitTime(cell(iTime), utc);
     const shares = Math.abs(num(cell(iShares)));
     const total = Math.abs(num(cell(iTotal)));
 
@@ -128,12 +142,20 @@ export function parseTrading212CSV(text: string): BrokerImport {
     if (key && cls.kind !== 'interest') {
       const name = cell(iName) || ticker || key;
       const known = instruments.get(key);
+      const traded = cls.kind === 'buy' || cls.kind === 'sell';
       if (!known) {
-        instruments.set(key, { key, isin, ticker, name, kind: ETF_NAME.test(name) ? 'ETF' : 'Stock', priceCurrency: cls.kind === 'buy' || cls.kind === 'sell' ? priceCurrency : undefined });
-      } else if (!known.priceCurrency && (cls.kind === 'buy' || cls.kind === 'sell')) known.priceCurrency = priceCurrency;
+        instruments.set(key, {
+          key, isin, ticker, name, kind: ETF_NAME.test(name) ? 'ETF' : 'Stock',
+          priceCurrency, currency: traded ? (currency as CurrencyCode) : undefined,
+        });
+      } else if (traded) {
+        // A trade's price currency is the listing's; a dividend's per-share currency only stands in for it.
+        if (!known.currency) known.priceCurrency = priceCurrency ?? known.priceCurrency;
+        known.currency = known.currency ?? (currency as CurrencyCode);
+      } else known.priceCurrency = known.priceCurrency ?? priceCurrency;
       trades.push({ trade, instrument: key });
     } else trades.push({ trade });
   }
 
-  return { broker: T212, accountCurrency, instruments: [...instruments.values()], trades, skipped };
+  return { broker: T212, instruments: [...instruments.values()], trades, skipped };
 }

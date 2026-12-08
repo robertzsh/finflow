@@ -65,7 +65,7 @@ export function usePortfolio() {
     }
     const holdings = parseInvestmentsCSV(text);
     if (!holdings.length) return { ok: false, message: 'No holdings found in that CSV. In Trading 212, go to History → Export and import that file.' };
-    return { ok: true, message: `Imported ${importInvestments(holdings)} holdings. Tap Refresh to pull live prices.` };
+    return { ok: true, message: `Imported ${importInvestments(holdings, cloud && authed ? owner : undefined)} holdings. Tap Refresh to pull live prices.` };
   }
 
   return {

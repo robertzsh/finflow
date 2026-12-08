@@ -1,6 +1,6 @@
 import { test, expect } from '@playwright/test';
 import { openApp } from './helpers';
-import { T212_SAMPLE } from '../../src/lib/__tests__/fixtures/t212';
+import { T212_SAMPLE, T212_MULTI_CURRENCY } from '../../src/lib/__tests__/fixtures/t212';
 
 // ECB rates for a whole year, constant so the tax is predictable: 1 EUR = 5 lei, 1 USD = 4.6 lei.
 function ecbYear(year: number) {
@@ -55,4 +55,21 @@ test.describe('Portfolio: Trading 212 import and tax summary', () => {
       await expect(page.getByTestId('tax-total')).toHaveText(/14,10/);
     });
   }
+
+  test('reads the current multi-currency export ("Time (UTC)", RON and USD)', async ({ page }) => {
+    await page.route(/api\.coingecko\.com|finnhub\.io|api\.frankfurter\.dev/, (r) => r.fulfill({ json: {}, headers: { 'access-control-allow-origin': '*' } }));
+    await openApp(page);
+    await page.getByRole('link', { name: /investments/i }).first().click();
+    await page.getByRole('button', { name: 'Import', exact: true }).click();
+    const dialog = page.getByRole('dialog');
+    await dialog.getByLabel('Trading 212 CSV file').setInputFiles({ name: 'from_2026.csv', mimeType: 'text/csv', buffer: Buffer.from(T212_MULTI_CURRENCY) });
+    await expect(dialog.getByRole('status')).toContainText('Added 5 trades across 4 holdings (4 new)');
+    await expect(dialog.getByRole('status')).toContainText('import your earlier years too');
+    await dialog.getByRole('button', { name: 'Done' }).click();
+    // Holding rows (the Markets watchlist also lists NVIDIA and Microsoft, without an edit button).
+    const holding = (name: string) => page.locator('div.group').filter({ hasText: name }).filter({ has: page.getByRole('button', { name: 'Edit holding' }) });
+    await expect(holding('NVIDIA')).toContainText('1 @');
+    await expect(holding('Microsoft')).toContainText('Older trades missing · import your earlier years'); // dividends only
+    await expect(page.getByText('Trading 212 cash (USD)')).toBeVisible();
+  });
 });

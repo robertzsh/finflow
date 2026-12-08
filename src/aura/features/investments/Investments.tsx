@@ -19,7 +19,7 @@ import { ImportTradesModal } from '@/aura/components/portfolio/ImportTradesModal
 import { DonutChart, InvestHistory, LegendList } from '@/aura/components/charts/ChartKit';
 import { usePortfolio, LIVE_KINDS, type PersonOption } from '@/hooks/usePortfolio';
 import { toBase } from '@/lib/finance';
-import { isClosed } from '@/lib/portfolio';
+import { isClosed, missingEarlierTrades } from '@/lib/portfolio';
 import { formatMoney, cx, localDateKey } from '@/lib/format';
 import type { Investment, InvestmentKind, CurrencyCode, Trade } from '@/types';
 
@@ -122,6 +122,7 @@ export default function Investments() {
               const share = p.allocTotal > 0 ? (toBase(inv.currentValue, inv.currency, fx) / p.allocTotal) * 100 : 0;
               const spark = (inv.history ?? []).map((pt) => pt.value);
               const closed = isClosed(inv);
+              const partial = missingEarlierTrades(inv);
               return (
                 <motion.div key={inv.id} initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ delay: i * 0.03 }}
                   className={cx('flex items-center gap-3 px-5 py-3 hover:bg-hover group', closed && 'opacity-60')}>
@@ -134,14 +135,15 @@ export default function Investments() {
                       {p.showPeople && p.person === 'household' && <Badge tone={inv.owner ? 'gray' : 'yellow'}>{p.nameOf(inv.owner)}</Badge>}
                     </div>
                     <div className="text-xs text-ink-muted tabular-nums">
-                      {closed ? `Sold · ${inv.trades!.length} trades` : inv.kind === 'Cash' ? 'Cash at the broker · edit to set the balance'
+                      {partial ? <span className="text-tag-orange-fg">Older trades missing · import your earlier years</span>
+                        : closed ? `Sold · ${inv.trades!.length} trades` : inv.kind === 'Cash' ? 'Cash at the broker · edit to set the balance'
                         : <>{inv.units} @ {formatMoney(price, ic)}{q ? <span className={cx('ml-1.5', q.changePct >= 0 ? 'text-income' : 'text-expense')}>{q.changePct >= 0 ? '▲' : '▼'} {Math.abs(q.changePct).toFixed(2)}%</span> : null}</>}
                     </div>
                   </div>
                   <Sparkline points={spark} up={gain >= 0} />
                   <div className="text-right shrink-0 w-28">
                     <div className="metric-value font-semibold">{formatMoney(inv.currentValue, ic)}</div>
-                    {!closed && inv.kind !== 'Cash' && <div className={cx('text-xs metric-value', gain >= 0 ? 'text-income' : 'text-expense')}>{gain >= 0 ? '+' : ''}{gp.toFixed(1)}% · {share.toFixed(0)}%</div>}
+                    {!closed && !partial && inv.kind !== 'Cash' && <div className={cx('text-xs metric-value', gain >= 0 ? 'text-income' : 'text-expense')}>{gain >= 0 ? '+' : ''}{gp.toFixed(1)}% · {share.toFixed(0)}%</div>}
                   </div>
                   <div className="flex items-center can-hover:opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity shrink-0">
                     <IconButton size="sm" onClick={() => setEditInv(inv)} aria-label="Edit holding"><Pencil size={15} /></IconButton>

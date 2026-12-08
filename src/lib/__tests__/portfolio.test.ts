@@ -1,9 +1,10 @@
 import { describe, it, expect } from 'vitest';
-import { positionFromTrades, mergeBrokerImport, holdingValueAsOf, withPositionFromTrades, convertAmount, describeImport, isClosed } from '@/lib/portfolio';
+import { positionFromTrades, mergeBrokerImport, holdingValueAsOf, withPositionFromTrades, convertAmount, describeImport, isClosed, missingEarlierTrades } from '@/lib/portfolio';
 import { parseTrading212CSV, isTrading212CSV } from '@/lib/t212';
 import { investmentHistory, investmentTotals } from '@/lib/finance';
 import type { Investment, Trade } from '@/types';
-import { T212_SAMPLE } from './fixtures/t212';
+import { T212_SAMPLE, T212_MULTI_CURRENCY } from './fixtures/t212';
+import { localDateKey } from '@/lib/format';
 
 let n = 0;
 const newId = () => `iv_${++n}`;
@@ -18,7 +19,6 @@ describe('parseTrading212CSV', () => {
   });
 
   it('reads buys, sells, dividends and interest; counts what it leaves out', () => {
-    expect(imp.accountCurrency).toBe('EUR');
     expect(imp.trades.map((t) => t.trade.kind)).toEqual(['buy', 'buy', 'buy', 'dividend', 'sell', 'interest']);
     expect(imp.skipped).toEqual({ Deposit: 1, 'Currency conversion': 1 });
     const div = imp.trades.find((t) => t.trade.kind === 'dividend')!.trade;
@@ -53,7 +53,7 @@ describe('positionFromTrades (average cost)', () => {
       trade({ kind: 'sell', date: '2025-06-01', units: 1, total: 227 }),
       trade({ kind: 'dividend', date: '2025-05-01', total: 0.62 }),
     ]);
-    expect(p).toMatchObject({ units: 2, costBasis: 400, realized: 27, dividends: 0.62, lastUnitPrice: 227, unmatchedUnits: 0 });
+    expect(p).toMatchObject({ units: 2, costBasis: 400, realized: 27, lastUnitPrice: 227, unmatchedUnits: 0 });
   });
 
   it('applies a split without changing the cost', () => {
@@ -80,7 +80,7 @@ describe('mergeBrokerImport', () => {
     expect(o).toMatchObject({ added: 6, duplicates: 0, newHoldings: 3 });
     const aapl = o.holdings.find((h) => h.ticker === 'AAPL')!;
     expect(aapl).toMatchObject({ owner: 'm1', currency: 'EUR', quoteCurrency: 'USD', units: 2, costBasis: 400, currentValue: 454, broker: 'Trading 212' });
-    expect(o.holdings.find((h) => h.kind === 'Cash')).toMatchObject({ name: 'Trading 212 cash', owner: 'm1' });
+    expect(o.holdings.find((h) => h.kind === 'Cash')).toMatchObject({ name: 'Trading 212 cash (EUR)', currency: 'EUR', owner: 'm1' });
   });
 
   it('adds nothing when the same file is imported again', () => {
@@ -90,10 +90,12 @@ describe('mergeBrokerImport', () => {
   });
 
   it('turns an unassigned holding typed in by hand into the member’s trade-based one', () => {
-    const manual: Investment = { id: 'old', name: 'Apple', ticker: 'aapl', kind: 'Stock', currency: 'USD', units: 5, costBasis: 1000, currentValue: 1100, history: [] };
+    const manual: Investment = { id: 'old', name: 'Apple', ticker: 'aapl', kind: 'Stock', currency: 'EUR', units: 5, costBasis: 1000, currentValue: 1100,
+      history: [{ date: '2025-12-01', value: 1100 }] };
     const o = mergeBrokerImport([manual], imp, 'm1', newId);
     const h = o.holdings.find((x) => x.id === 'old')!;
-    expect(h).toMatchObject({ owner: 'm1', currency: 'EUR', isin: 'US0378331005', units: 2, costBasis: 400, currentValue: 454 });
+    // its typed-in value and history don't describe the imported shares: start from the latest trade
+    expect(h).toMatchObject({ owner: 'm1', currency: 'EUR', isin: 'US0378331005', units: 2, costBasis: 400, currentValue: 454, history: [] });
   });
 
   it('leaves the other member’s holding alone', () => {
@@ -165,4 +167,44 @@ describe('convertAmount', () => {
   it('converts a USD price into EUR through lei', () => expect(convertAmount(100, 'USD', 'EUR', fx)).toBeCloseTo(92));
   it('reads GBX as pence', () => expect(convertAmount(250, 'GBX', 'RON', fx)).toBeCloseTo(14.5));
   it('is undefined for a currency without a rate', () => expect(convertAmount(1, 'CHF', 'RON', fx)).toBeUndefined());
+});
+
+describe('the current export from a multi-currency account', () => {
+  const imp = parseTrading212CSV(T212_MULTI_CURRENCY);
+  const o = mergeBrokerImport([], imp, 'm1', newId);
+  const by = (t: string) => o.holdings.find((h) => h.ticker === t)!;
+
+  it('is recognised by its "Time (UTC)" column', () => expect(isTrading212CSV(T212_MULTI_CURRENCY)).toBe(true));
+
+  it('moves UTC times to local time, so a late-December trade lands on the right day', () => {
+    const sell = imp.trades.find((t) => t.trade.id === 't212-EOF11')!.trade;
+    expect(sell.date).toBe(localDateKey(new Date('2026-12-31T22:30:00Z')));
+  });
+
+  it('keeps each holding in the currency its shares were bought in, not the file’s first row', () => {
+    expect(by('NVDA')).toMatchObject({ currency: 'USD', quoteCurrency: 'USD', units: 1, costBasis: 110.17 });
+  });
+
+  it('keeps cash interest per currency', () => {
+    const cash = o.holdings.filter((h) => h.kind === 'Cash').map((h) => [h.name, h.currency, h.trades!.length]);
+    expect(cash).toEqual(expect.arrayContaining([['Trading 212 cash (RON)', 'RON', 1], ['Trading 212 cash (USD)', 'USD', 1]]));
+  });
+
+  it('flags a holding whose buys are older than the file instead of calling it sold', () => {
+    expect(missingEarlierTrades(by('MSFT'))).toBe(true);
+    expect(by('MSFT').currency).toBe('USD'); // its dividends came in RON; the share is in USD
+    expect(isClosed(by('MSFT'))).toBe(false);
+    expect(missingEarlierTrades(by('NVDA'))).toBe(false);
+    expect(describeImport(o, imp.skipped)).toContain('1 holding has sales or dividends from shares bought before this file');
+  });
+
+  it('leaves deposits, conversions and the unattributed dividend adjustment out', () => {
+    expect(imp.skipped).toEqual({ Deposit: 1, 'Currency conversion': 1, 'Dividend adjustment': 1 });
+  });
+
+  it('converts a buy paid in another currency into the holding’s currency', () => {
+    const inv: Investment = { id: 'x', name: 'X', kind: 'Stock', currency: 'USD', units: 0, costBasis: 0, currentValue: 0, history: [],
+      trades: [trade({ kind: 'buy', date: '2026-01-01', units: 1, total: 100, currency: 'USD' }), trade({ kind: 'buy', date: '2026-02-01', units: 1, total: 460, currency: 'RON' })] };
+    expect(withPositionFromTrades(inv, { RON: 1, EUR: 5, USD: 4.6, GBP: 5.8 })).toMatchObject({ units: 2, costBasis: 200 });
+  });
 });

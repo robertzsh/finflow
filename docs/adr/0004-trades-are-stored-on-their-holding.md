@@ -13,6 +13,6 @@ The trades are a JSON array on the holding's row (`investments.trades`), the sam
 
 A holding with trades can't have its units or invested amount edited by hand. They come from the trades, and its value keeps the last known price per share. A holding whose shares were all sold stays, hidden from the list, because the tax summary needs its history.
 
-Account-level rows that belong to no instrument (interest on cash) go on a per-member "Trading 212 cash" holding, whose balance is entered by hand. Deposits and withdrawals aren't imported yet. Re-importing later adds them once they're supported, because import is idempotent.
+A Trading 212 account can hold several currencies at once: US shares are bought in USD while their dividends are paid out in RON. Each trade therefore keeps its own currency, and a holding stays in the currency its shares were paid in. Account-level rows that belong to no instrument (interest on cash) go on a per-member, per-currency "Trading 212 cash (RON)" holding, whose balance is entered by hand. Deposits and withdrawals aren't imported yet. Re-importing later adds them once they're supported, because import is idempotent.
 
 If the history ever outgrows a JSON column (thousands of trades on one holding), moving trades to their own table is a data migration. The app code only touches them through `src/lib/portfolio.ts` and `src/lib/tax.ts`.
