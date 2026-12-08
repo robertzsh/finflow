@@ -14,7 +14,7 @@ import { setMoneyPrivacy, localDateKey, localMonthKey } from '@/lib/format';
 import { dueOccurrences } from '@/lib/recurring';
 import { dueAutoSaves } from '@/lib/savings';
 import { dueToLog, occurrenceToTransaction, plannedTxId, SKIPPED, type PlannedEventInput } from '@/lib/planned';
-import { hasPendingWrite, type OutboxOp, type SyncState } from './sync';
+import { hasPendingWrite, outboxTarget, withPendingWrites, type OutboxOp, type SyncState } from './sync';
 
 const SKIP_KEY = 'ff_skipped_recur';
 const loadSkipped = (): string[] => { try { return JSON.parse(localStorage.getItem(SKIP_KEY) || '[]'); } catch { return []; } };
@@ -182,8 +182,11 @@ export const useStore = create<StoreState>((set, get) => {
     if (flushing) return;
     flushing = true;
     try {
-      while (get().outbox.length) {
-        const op = get().outbox[0];
+      // In order, except that a failed write only holds back later writes to its own target.
+      const held = new Set<string>();
+      for (;;) {
+        const op = get().outbox.find((o) => !held.has(outboxTarget(o)));
+        if (!op) break;
         let ok = false;
         try {
           if (op.kind === 'upsert') ok = await cloud.upsert(op.table!, op.obj, s.householdId, s.userId);
@@ -194,11 +197,11 @@ export const useStore = create<StoreState>((set, get) => {
           else if (op.kind === 'profileName') ok = await cloud.setProfileName(op.uid!, op.name ?? '');
           else if (op.kind === 'household') ok = await cloud.setHouseholdSettings(op.householdId!, op.patch ?? {});
         } catch { ok = false; }
-        if (!ok) { set({ syncState: 'error' }); break; }
-        set((st) => ({ outbox: st.outbox.slice(1) }));
+        if (!ok) { held.add(outboxTarget(op)); set({ syncState: 'error' }); continue; }
+        set((st) => ({ outbox: st.outbox.filter((o) => o.id !== op.id) }));
         persistOutbox();
       }
-      if (get().outbox.length === 0) set({ syncState: 'idle' });
+      set({ syncState: get().outbox.length ? 'error' : 'idle' });
     } finally {
       flushing = false;
     }
@@ -405,6 +408,15 @@ export const useStore = create<StoreState>((set, get) => {
       await cloud.seedIfEmpty(profile.householdId, userId, DEFAULT_CATEGORIES);
       const data = await cloud.fetchAll(profile.householdId);
       const members = await cloud.getMembers(profile.householdId);
+      // Writes this device hasn't sent yet stay on screen until they reach the cloud.
+      const pending = get().outbox;
+      for (const table of Object.keys(STATE_KEY) as cloud.Table[]) {
+        const key = STATE_KEY[table] as keyof typeof data;
+        (data as Record<string, unknown>)[key] = withPendingWrites(data[key] as { id: string }[], pending, table);
+      }
+      const myIncome = pending.filter((op) => op.kind === 'income' && op.uid === userId)
+        .reduce((acc, op) => ({ ...acc, ...(op.salary !== undefined && { salary: op.salary }), ...(op.vouchers !== undefined && { vouchers: op.vouchers }),
+          ...(op.savingsTarget !== undefined && { savingsTarget: op.savingsTarget }) }), {} as Partial<Settings>);
 
       // Reconcile categories: add any new default categories (e.g. Lidl, Mani + Pedi)
       // and backfill emojis onto existing ones, then push the additions to the cloud.
@@ -444,6 +456,7 @@ export const useStore = create<StoreState>((set, get) => {
         salary: me?.salary ?? 0,
         vouchers: me?.vouchers ?? 0,
         savingsTarget: me?.savingsTarget ?? 0,
+        ...myIncome,
         name: profile.name || DEFAULT_SETTINGS.name,
         onboarded: true,
       };
