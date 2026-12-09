@@ -14,6 +14,7 @@ import { setMoneyPrivacy, localDateKey, localMonthKey } from '@/lib/format';
 import { dueOccurrences } from '@/lib/recurring';
 import { dueAutoSaves } from '@/lib/savings';
 import { dueToLog, occurrenceToTransaction, plannedTxId, SKIPPED, type PlannedEventInput } from '@/lib/planned';
+import { registerBiometric, verifyBiometric } from '@/lib/biometric';
 import { hasPendingWrite, outboxTarget, withPendingWrites, type OutboxOp, type SyncState } from './sync';
 
 const SKIP_KEY = 'ff_skipped_recur';
@@ -136,6 +137,10 @@ interface StoreState extends AppData {
   refreshRates: () => Promise<boolean>;
   lock: () => void;
   unlock: (pin?: string) => boolean;
+  /** Open the lock only after this device's authenticator verifies the user (Face ID, Touch ID…). */
+  unlockWithBiometric: () => Promise<boolean>;
+  /** Turn biometric unlock on (registers a credential on this device) or off. False if it couldn't be turned on. */
+  setBiometric: (on: boolean) => Promise<boolean>;
   restore: (data: AppData) => void;
   resetAll: () => Promise<void>;
 }
@@ -960,6 +965,20 @@ export const useStore = create<StoreState>((set, get) => {
       if (!s.settings.pinEnabled) { set({ locked: false }); return true; }
       if (pin === s.settings.pin) { set({ locked: false }); return true; }
       return false;
+    },
+    unlockWithBiometric: async () => {
+      const { settings } = get();
+      if (!settings.biometric || !settings.biometricCredId) return false;
+      if (!(await verifyBiometric(settings.biometricCredId))) return false;
+      set({ locked: false });
+      return true;
+    },
+    setBiometric: async (on) => {
+      if (!on) { get().updateSettings({ biometric: false, biometricCredId: undefined }); return true; }
+      const id = await registerBiometric(get().settings.name);
+      if (!id) return false;
+      get().updateSettings({ biometric: true, biometricCredId: id });
+      return true;
     },
     restore: (data) => {
       set({ ...data, savingsPots: data.savingsPots ?? [], plannedEvents: data.plannedEvents ?? [] });

@@ -4,7 +4,7 @@ import { Lock, Fingerprint, Delete } from 'lucide-react';
 import { useStore } from '@/store/useStore';
 
 export function LockScreen() {
-  const { unlock, settings } = useStore();
+  const { unlock, unlockWithBiometric, settings } = useStore();
   const [pin, setPin] = useState('');
   const [error, setError] = useState(false);
   // Show exactly as many dots as the PIN the user actually set.
@@ -16,6 +16,8 @@ export function LockScreen() {
     if (next.length === pinLength && settings.pin && next === settings.pin) unlock(next);
   }
   function submit() { if (!unlock(pin)) { setError(true); setPin(''); } }
+  // Opens only if the device's authenticator verifies the user; a cancel or failure leaves it locked.
+  async function biometric() { if (!(await unlockWithBiometric())) setError(true); }
 
   return (
     <div className="min-h-[100dvh] flex flex-col items-center justify-center p-6">
@@ -33,8 +35,8 @@ export function LockScreen() {
           {['1', '2', '3', '4', '5', '6', '7', '8', '9'].map((n) => (
             <button key={n} onClick={() => press(n)} className="rounded-xl bg-white/5 hover:bg-white/10 py-3 text-lg font-semibold">{n}</button>
           ))}
-          {settings.biometric
-            ? <button onClick={() => unlock(settings.pin)} className="rounded-xl bg-white/5 hover:bg-white/10 py-3 flex items-center justify-center"><Fingerprint size={20} /></button>
+          {settings.biometric && settings.biometricCredId
+            ? <button onClick={biometric} aria-label="Unlock with biometrics" className="rounded-xl bg-white/5 hover:bg-white/10 py-3 flex items-center justify-center"><Fingerprint size={20} /></button>
             : <span />}
           <button onClick={() => press('0')} className="rounded-xl bg-white/5 hover:bg-white/10 py-3 text-lg font-semibold">0</button>
           <button onClick={() => setPin(pin.slice(0, -1))} className="rounded-xl bg-white/5 hover:bg-white/10 py-3 flex items-center justify-center"><Delete size={18} /></button>

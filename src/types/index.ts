@@ -178,6 +178,7 @@ export interface Settings {
   pinEnabled: boolean;
   pin?: string;
   biometric: boolean;
+  biometricCredId?: string;    // this device's WebAuthn credential for biometric unlock (src/lib/biometric.ts)
   sessionTimeoutMin: number;
   name: string;
   onboarded: boolean;

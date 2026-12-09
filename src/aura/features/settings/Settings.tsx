@@ -23,7 +23,7 @@ import type { AppData, CurrencyCode, Category } from '@/types';
 
 export default function Settings() {
   const store = useStore();
-  const { settings, categories, updateSettings, restore, resetAll, addCategory, updateCategory, deleteCategory, importTransactions, transactions, budgets, goals, investments, savingsPots } = store;
+  const { settings, categories, updateSettings, setBiometric, restore, resetAll, addCategory, updateCategory, deleteCategory, importTransactions, transactions, budgets, goals, investments, savingsPots } = store;
   const fileRef = useRef<HTMLInputElement>(null);
   const csvRef = useRef<HTMLInputElement>(null);
   const [catOpen, setCatOpen] = useState(false);
@@ -147,8 +147,9 @@ export default function Settings() {
                 <Button onClick={() => { updateSettings({ pin: pinInput }); setPinInput(''); flash('PIN saved'); }} disabled={pinInput.length < 4}>Save</Button>
               </div>
             )}
-            <ToggleRow icon={<Fingerprint size={16} />} title="Biometric login" desc="Show biometric unlock option"
-              checked={settings.biometric} onChange={(v) => updateSettings({ biometric: v })} />
+            <ToggleRow icon={<Fingerprint size={16} />} title="Biometric login" desc="Unlock with Face ID, Touch ID or your device's fingerprint"
+              checked={settings.biometric && !!settings.biometricCredId}
+              onChange={async (v) => { if (!(await setBiometric(v))) flash('Biometric unlock isn’t available on this device'); }} />
             <div>
               <Label>Auto-lock after inactivity</Label>
               <Select aria-label="Auto-lock after inactivity" value={settings.sessionTimeoutMin} onChange={(e) => updateSettings({ sessionTimeoutMin: Number(e.target.value) })}>
@@ -447,7 +448,8 @@ function HouseholdCard({ flash }: { flash: (t: string) => void }) {
   async function join() {
     if (!code.trim()) return;
     const ok = await joinHousehold(code.trim());
-    flash(ok ? 'Joined household' : 'Invalid invite code');
+    // The server says why a join failed (wrong code, household already has two members…).
+    flash(ok ? 'Joined household' : useStore.getState().authError || 'Invalid invite code');
     if (ok) { setCode(''); refreshMembers(); }
   }
 
