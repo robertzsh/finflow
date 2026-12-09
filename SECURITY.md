@@ -59,16 +59,24 @@ This stops someone signing up with an email that isn't theirs.
 Supabase → **Authentication → Policies / Password** → enable **"Check against HaveIBeenPwned"**
 and set a **minimum length of 8+**. Then use a strong, unique password.
 
-### 4. Lock the household so it can't be joined by ID (defense-in-depth)
-The invite code is the intended way to join. To make sure nobody can switch households by
-guessing an internal ID, restrict profile edits to the name only (run once in SQL Editor):
+### 4. Lock the household so it can only be joined with the invite code (required)
+The invite code is the only way to join. Projects set up before December 2026 let a signed-in
+user move their profile into another household without it (by deleting and re-creating their
+profile row, or on older projects by editing `household_id` directly), and `join_household()`
+answered anonymous callers and had no two-member limit. Run
+`supabase/migration_household_lockdown.sql` once in the SQL Editor (it is also part of
+`migration_latest.sql`; safe to re-run). It:
+
+- lets users only *edit* their own profile's name and money fields, never create, delete or
+  re-point one (plus a trigger that refuses a `household_id` change outside `join_household()`);
+- makes `join_household()` require a signed-in caller and refuse a third member.
+
+Check it took effect (both should be `false`):
 
 ```sql
-revoke update on profiles from authenticated;
-grant update (name) on profiles to authenticated;
+select has_table_privilege('authenticated', 'public.profiles', 'DELETE') as can_delete,
+       has_column_privilege('authenticated', 'public.profiles', 'household_id', 'UPDATE') as can_repoint;
 ```
-
-Joining still works, because it goes through the secure `join_household()` function.
 
 ### 5. App-level lock (already built in)
 Settings → **Security** → turn on **PIN lock**; the app also **auto-locks after inactivity**.

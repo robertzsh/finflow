@@ -118,9 +118,12 @@ alter table investments  enable row level security;
 alter table savings_pots enable row level security;
 alter table planned_events enable row level security;
 
--- profiles: you can read/update your own; read others in your household
-create policy "own profile"      on profiles for all using (id = auth.uid()) with check (id = auth.uid());
-create policy "household mates"  on profiles for select using (household_id = current_household());
+-- profiles: you can read/update your own; read others in your household.
+-- No insert/delete policy: profiles are created at sign-up (handle_new_user) and never deleted by
+-- the app, so nobody can delete their row and re-insert it pointing at another household.
+create policy "own profile read"   on profiles for select using (id = auth.uid());
+create policy "own profile update" on profiles for update using (id = auth.uid()) with check (id = auth.uid());
+create policy "household mates"    on profiles for select using (household_id = current_household());
 
 -- households: members can see & rename their household
 create policy "member household" on households for select using (id = current_household());
@@ -148,11 +151,18 @@ alter publication supabase_realtime add table transactions, budgets, goals, inve
 -- ---------------------------------------------------------------------------
 create or replace function join_household(code text) returns uuid
 language plpgsql security definer set search_path = public as $$
-declare hid uuid;
+declare
+  me  uuid := auth.uid();
+  hid uuid;
 begin
-  select id into hid from households where invite_code = code;
+  if me is null then raise exception 'Sign in to join a household' using errcode = '42501'; end if;
+  -- Lock the household row so two people can't take the last place at the same time.
+  select id into hid from households where invite_code = code for update;
   if hid is null then raise exception 'Invalid invite code'; end if;
-  update profiles set household_id = hid where id = auth.uid();
+  if (select count(*) from profiles where household_id = hid and id <> me) >= 2 then
+    raise exception 'This household already has two members';
+  end if;
+  update profiles set household_id = hid where id = me;
   return hid;
 end;
 $$;
@@ -166,7 +176,30 @@ grant select, insert, update, delete on all tables in schema public to authentic
 grant execute on all functions in schema public to anon, authenticated;
 alter default privileges in schema public grant select, insert, update, delete on tables to authenticated;
 
--- Hardening: users may only edit their own display name, never re-point their
--- household_id directly (joining goes through the secure join_household() function).
-revoke update on profiles from authenticated;
+-- Hardening: users may only edit their own name and money fields, never create, delete or
+-- re-point a profile (joining goes through the secure join_household() function).
+revoke insert, update, delete on profiles from public, anon, authenticated;
 grant update (name, opening_balance, salary, vouchers, savings_target) on profiles to authenticated;
+revoke execute on function join_household(text) from public, anon;
+
+-- Defence in depth: a signed-in (or anonymous) caller can never create a profile or move one to
+-- another household, even if a grant drifts. join_household() and handle_new_user() are security
+-- definer, so inside them current_user is the function owner and they pass.
+create or replace function guard_profile_household() returns trigger
+language plpgsql set search_path = public as $$
+begin
+  if current_user in ('authenticated', 'anon') then
+    if tg_op = 'INSERT' then
+      raise exception 'Profiles are created at sign-up' using errcode = '42501';
+    elsif new.household_id is distinct from old.household_id then
+      raise exception 'Use an invite code to join a household' using errcode = '42501';
+    end if;
+  end if;
+  return new;
+end;
+$$;
+
+drop trigger if exists guard_profile_household on profiles;
+create trigger guard_profile_household
+  before insert or update of household_id on profiles
+  for each row execute function guard_profile_household();
